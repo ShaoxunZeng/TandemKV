@@ -1,0 +1,70 @@
+% Section 5.2 Figure 7: Exposed Critical-Path Latency Across All 8 Local & Remote Workloads
+% Native 1:1 width (~16.6 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}
+\begin{axis}[
+    name=wkExp,
+    scale only axis,
+    width=14.95cm,
+    height=2.65cm,
+    ybar,
+    bar width=6.6pt,
+    ymode=log,
+    log basis y=10,
+    log origin=infty,
+    xmin=-0.55, xmax=7.55,
+    ymin=1.4, ymax=420000,
+    ylabel={Exposed $T_{\mathrm{exposed}}$ ($\mu$s, log)},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0,1,2,3,4,5,6,7},
+    xticklabels={
+        BS=16\\(0.77\,MiB),
+        High-Hit\\(1.2\,ms),
+        Std Decode\\(1.5\,ms),
+        Heavy Burst\\(1.8\,ms),
+        RoCE 4-QP\\(\texttt{a2a}=100),
+        RoCE 2-QP\\(\texttt{a2a}=100),
+        X-Node\\(+2\,MiB),
+        X-Node\\(+3.5\,MiB)
+    },
+    xticklabel style={font=\fontsize{8.0}{9.0}\selectfont, align=center},
+    ytick={2, 10, 50, 200, 1000},
+    yticklabels={2, 10, 50, 200, 1{,}000},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28},
+    legend style={at={(0.5,1.03)}, anchor=south, legend columns=4, font=\fontsize{8.1}{8.9}\selectfont, draw=gray!42, fill=white, inner xsep=3.5pt, inner ysep=1.8pt, column sep=4.5pt},
+    area legend,
+    clip=false
+]
+\draw[densely dashed, color=black!38, line width=0.75pt] (axis cs:3.5,1.4) -- (axis cs:3.5,420000);
+\node[font=\fontsize{8.2}{8.8}\selectfont\bfseries, text=black!65, anchor=north west] at (axis cs:-0.45,320000) {Local PCIe NVMe SSDs (4 QPs)};
+\node[font=\fontsize{8.2}{8.8}\selectfont\bfseries, text=cOursBatch!90!black, anchor=north west] at (axis cs:3.62,320000) {Disaggregated Remote RoCEv2 SSDs ($1.5\,$ms)};
+
+\addplot[ybar, fill=cOrig!84, draw=cOrig!92!black] coordinates {
+    (0,45.07) (1,47.62) (2,87.81) (3,187.22) (4,430.58) (5,706.32) (6,419.14) (7,775.57)
+};
+\addplot[ybar, fill=cFused!84, draw=cFused!92!black] coordinates {
+    (0,34.77) (1,45.18) (2,83.06) (3,188.06) (4,317.28) (5,441.02) (6,640.99) (7,972.32)
+};
+\addplot[ybar, fill=cOursBatch!82, draw=cOursBatch!92!black] coordinates {
+    (0,21.20) (1,29.50) (2,60.46) (3,147.04) (4,60.29) (5,65.42) (6,76.50) (7,3.54)
+};
+\addplot[ybar, fill=cOurs!90, draw=cOurs!95!black] coordinates {
+    (0,14.21) (1,2.75) (2,2.88) (3,3.01) (4,2.80) (5,2.93) (6,3.36) (7,2.61)
+};
+\legend{MFlashKV (Pipelined), MFlashKV (Fused), \sys{} (w/o Bulk Copy), \sys{}}
+
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:0.0,58) {$3.2\times$};
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:1.0,62) {$17.3\times$};
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:2.0,115) {$30.5\times$};
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:3.0,250) {$62.2\times$};
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:4.0,590) {$154\times$};
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:5.0,980) {$241\times$};
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:6.0,900) {$125\times$};
+\node[font=\fontsize{8.0}{8.5}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:7.0,1360) {$297\times$};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.4pt, inner ysep=1.8pt,
+      font=\fontsize{7.5}{8.4}\selectfont\bfseries, text=cOurs!92!black, align=left, anchor=north west]
+    at (axis cs:-0.45,48000) {Collapses $T_{\mathrm{exposed}}$ to $2.6$--$3.4\,\mu$s:\\$17$--$62\times$ local ($-94$ to $-98\%$); $125$--$297\times$ RoCEv2};
+\end{axis}
+\end{tikzpicture}

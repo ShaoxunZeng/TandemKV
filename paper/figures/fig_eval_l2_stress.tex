@@ -1,0 +1,83 @@
+% Section 5.2 Figure 8: Multi-GPU Host CPU Stress & Out-of-L2 Block-Table Scaling
+% Native 1:1 width (~16.6 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}
+% (a) Multi-GPU Contention Under 80% 224-Core Host CPU Load
+\begin{axis}[
+    name=lsA,
+    scale only axis,
+    width=6.55cm,
+    height=2.55cm,
+    ybar,
+    bar width=6.4pt,
+    xmin=-0.55, xmax=3.55,
+    ymin=0, ymax=305,
+    xlabel={Concurrent GPUs $\times$ Host CPU Load},
+    ylabel={Exposed $T_{\mathrm{exposed}}$ ($\mu$s)},
+    xlabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0,1,2,3},
+    xticklabels={1G / 0\%, 1G / 80\%, 2G / 0\%, 2G / 80\%},
+    xticklabel style={font=\fontsize{8.0}{8.8}\selectfont},
+    ytick={0, 50, 100, 150, 200},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28},
+    legend to name=lsFourSysLeg,
+    legend style={legend columns=4, font=\fontsize{8.1}{8.9}\selectfont, draw=gray!42, fill=white, inner xsep=3.5pt, inner ysep=1.8pt, column sep=4.5pt},
+    area legend
+]
+\addplot[ybar, fill=cOrig!84, draw=cOrig!92!black] coordinates {(0,108.10) (1,165.78) (2,111.96) (3,163.90)};
+\addplot[ybar, fill=cFused!84, draw=cFused!92!black] coordinates {(0,78.05) (1,138.69) (2,79.74) (3,137.87)};
+\addplot[ybar, fill=cOursBatch!82, draw=cOursBatch!92!black] coordinates {(0,38.80) (1,99.25) (2,39.34) (3,97.16)};
+\addplot[ybar, fill=cOurs!90, draw=cOurs!95!black] coordinates {(0,2.40) (1,2.43) (2,2.42) (3,2.41)};
+\legend{MFlashKV (Pipelined), MFlashKV (Fused), \sys{} (w/o Bulk Copy), \sys{}}
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.6pt, inner ysep=2.2pt,
+      font=\fontsize{7.8}{8.8}\selectfont\bfseries, text=cOurs!92!black, align=center, anchor=north]
+    at (axis cs:1.50,295) {Zero degradation under 80\% host load:\\$\sim$2.4\,$\mu$s ($45$--$68\times$ lower; $8.43\,$GB/s)};
+\end{axis}
+
+% (b) Out-of-L2 Block-Table Scaling (4 MiB -> 256 MiB, >5x Hopper L2)
+\begin{axis}[
+    name=lsB,
+    at={($(lsA.east)+(1.78cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=6.55cm,
+    height=2.55cm,
+    xmin=-0.25, xmax=3.25,
+    ymin=0, ymax=122,
+    xlabel={HBM Block-Table Size (Keys / MiB)},
+    ylabel={Exposed $T_{\mathrm{exposed}}$ ($\mu$s)},
+    xlabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0,1,2,3},
+    xticklabels={1M/4M, 16M/64M, 32M/128M, 64M/256M},
+    xticklabel style={font=\fontsize{7.8}{8.6}\selectfont},
+    ytick={0, 20, 40, 60, 80, 100},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.7pt] coordinates {(0,73.28) (1,42.96) (2,27.60) (3,16.91)};
+\addplot[color=cFused, dashed, line width=1.15pt, mark=triangle*, mark size=1.8pt, mark options={solid}] coordinates {(0,68.53) (1,38.58) (2,22.93) (3,13.73)};
+\addplot[color=cOursBatch, line width=1.2pt, mark=o, mark size=1.7pt] coordinates {(0,46.43) (1,21.38) (2,7.95) (3,2.56)};
+\addplot[color=cOurs, line width=1.45pt, mark=*, mark size=1.8pt] coordinates {(0,2.74) (1,2.75) (2,2.75) (3,2.75)};
+
+\draw[densely dashed, color=cPlan!85!black, line width=0.9pt] (axis cs:0.50,0) -- (axis cs:0.50,116);
+\node[font=\fontsize{7.6}{8.2}\selectfont\bfseries, text=cPlan!90!black, fill=white, fill opacity=0.92, inner sep=1pt, anchor=west]
+    at (axis cs:0.56,110) {50\,MiB L2};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.2pt, inner ysep=1.8pt,
+      font=\fontsize{7.5}{8.4}\selectfont\bfseries, text=cOurs!92!black, align=right, anchor=north east]
+    at (axis cs:3.18,96) {Steady $2.75\,\mu$s ($6.1$--$26.7\times$)\\\texttt{Plan} $10.2$--$10.7\,\mu$s @ $256\,$MiB};
+\end{axis}
+
+\coordinate (lsSubY) at ($(lsA.south)-(0,1.02cm)$);
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (lsA.south |- lsSubY) {(a) Multi-GPU \& 80\% Host CPU Load};
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (lsB.south |- lsSubY) {(b) Large Block-Table Scaling ($4\to 256\,$MiB)};
+
+\path (current bounding box.west) coordinate (lsLeft) (current bounding box.east) coordinate (lsRight);
+\node[anchor=south] at ($(lsLeft |- lsA.north)!0.5!(lsRight |- lsA.north)+(0,0.20cm)$) {\pgfplotslegendfromname{lsFourSysLeg}};
+\end{tikzpicture}

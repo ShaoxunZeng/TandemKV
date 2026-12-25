@@ -1,0 +1,171 @@
+% Section 5.5 Figure 13: Pluggable Host Cache Policy (SGLang RadixTree across 3 Public Traces)
+% Native 1:1 width (~16.6 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}
+% (a) Side-Stream GPU Plan Latency (us/layer)
+\begin{axis}[
+    name=rxA,
+    scale only axis,
+    width=6.55cm,
+    height=2.65cm,
+    ybar,
+    bar width=6.4pt,
+    xmin=-0.55, xmax=2.55,
+    ymin=0, ymax=56,
+    ylabel={GPU \texttt{Plan} ($\mu$s/layer)},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-2pt},
+    xtick={0,1,2},
+    xticklabels={{Mooncake-Conv\\(Kimi, 12.9K)}, {Mooncake-Agent\\(Kimi, 8.4K)}, {Bailian-Coder\\(Qwen, 5.6K)}},
+    xticklabel style={font=\fontsize{7.8}{8.8}\selectfont, align=center},
+    ytick={0, 10, 20, 30},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28},
+    legend to name=rxSharedLeg,
+    legend style={legend columns=4, font=\fontsize{7.9}{8.7}\selectfont, draw=gray!42, fill=white, inner xsep=3.2pt, inner ysep=1.8pt, column sep=4.0pt},
+    area legend
+]
+\addplot[ybar, fill=cOrig!84, draw=cOrig!92!black] coordinates {(0,22.19) (1,22.32) (2,22.38)};
+\addplot[ybar, fill=cFused!82, draw=cFused!92!black] coordinates {(0,7.33) (1,7.87) (2,9.22)};
+\addplot[ybar, fill=cOursBatch!82, draw=cOursBatch!92!black] coordinates {(0,7.23) (1,7.34) (2,7.90)};
+\addplot[ybar, fill=cOurs!92, draw=cOurs!95!black] coordinates {(0,7.34) (1,7.38) (2,7.30)};
+\legend{{MFlashKV (GPU LRU)}, {\sys{} (CPU LRU)}, {\sys{} (\texttt{Radix}, unpin)}, {\sys{} (\texttt{RadixTree})}}
+
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOrig!92!black, anchor=south] at (axis cs:-0.26,22.8) {22.2};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:0.27,8.0) {7.3};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOrig!92!black, anchor=south] at (axis cs:0.74,23.0) {22.3};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:1.27,8.1) {7.4};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOrig!92!black, anchor=south] at (axis cs:1.74,23.0) {22.4};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:2.27,8.0) {7.3};
+
+\node[draw=cPlan!65!black, fill=cPlan!6, rounded corners=1.4pt, inner xsep=3.4pt, inner ysep=1.9pt,
+      font=\fontsize{7.6}{8.6}\selectfont\bfseries, text=cPlan!92!black, align=center, anchor=north]
+    at (axis cs:1.0,54.2) {Zero extra GPU cost ($7.2$--$7.9\,\mu$s, $3.0\times$ faster);\\CPU maint.\ $169$--$359\,\mu$s $\ll 1{,}500\,\mu$s layer};
+\end{axis}
+
+% (b) Physical SSD Misses per Layer
+\begin{axis}[
+    name=rxB,
+    at={($(rxA.east)+(1.78cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=6.55cm,
+    height=2.65cm,
+    ybar,
+    bar width=6.4pt,
+    xmin=-0.55, xmax=2.55,
+    ymin=0, ymax=6400,
+    ylabel={SSD Misses (/layer)},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-2pt},
+    xtick={0,1,2},
+    xticklabels={{Mooncake-Conv\\(Kimi, 12.9K)}, {Mooncake-Agent\\(Kimi, 8.4K)}, {Bailian-Coder\\(Qwen, 5.6K)}},
+    xticklabel style={font=\fontsize{7.8}{8.8}\selectfont, align=center},
+    ytick={0, 1000, 2000, 3000},
+    yticklabels={0, 1{,}000, 2{,}000, 3{,}000},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[ybar, fill=cOrig!84, draw=cOrig!92!black] coordinates {(0,2942) (1,2879) (2,2686)};
+\addplot[ybar, fill=cFused!82, draw=cFused!92!black] coordinates {(0,2931) (1,2874) (2,2666)};
+\addplot[ybar, fill=cOursBatch!82, draw=cOursBatch!92!black] coordinates {(0,2413) (1,2458) (2,2273)};
+\addplot[ybar, fill=cOurs!92, draw=cOurs!95!black] coordinates {(0,2170) (1,2130) (2,2111)};
+
+\node[font=\fontsize{7.5}{7.9}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:0.32,2260) {$-26.2\%$};
+\node[font=\fontsize{7.5}{7.9}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:1.32,2220) {$-26.0\%$};
+\node[font=\fontsize{7.5}{7.9}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:2.32,2200) {$-21.4\%$};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.4pt, inner ysep=1.9pt,
+      font=\fontsize{7.6}{8.6}\selectfont\bfseries, text=cOurs!92!black, align=center, anchor=north]
+    at (axis cs:1.0,6220) {Hit rate: $84.7$--$86.0\%\to 88.7$--$89.0\%$ ($+3$--$4\%$);\\$21.4$--$26.2\%$ fewer physical SSD misses/layer};
+\end{axis}
+
+\coordinate (rxSubY1) at ($(rxA.south)-(0,0.92cm)$);
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (rxA.south |- rxSubY1) {(a) GPU Cache-Lookup (\texttt{Plan}) Latency};
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (rxB.south |- rxSubY1) {(b) Physical SSD Misses per Layer};
+
+% (c) P50 Per-Layer Exposed Latency
+\begin{axis}[
+    name=rxC,
+    at={($(rxA.south west)-(0,1.52cm)$)},
+    anchor=north west,
+    scale only axis,
+    width=6.55cm,
+    height=2.65cm,
+    ybar,
+    bar width=6.4pt,
+    ymode=log,
+    log basis y=10,
+    log origin=infty,
+    xmin=-0.55, xmax=2.55,
+    ymin=0.42, ymax=42000,
+    ylabel={P50 $T_{\mathrm{exposed}}$ ($\mu$s, log)},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-2pt},
+    xtick={0,1,2},
+    xticklabels={{Mooncake-Conv\\(Kimi, 12.9K)}, {Mooncake-Agent\\(Kimi, 8.4K)}, {Bailian-Coder\\(Qwen, 5.6K)}},
+    xticklabel style={font=\fontsize{7.8}{8.8}\selectfont, align=center},
+    ytick={1, 10, 100, 500},
+    yticklabels={1, 10, 100, 500},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[ybar, fill=cOrig!84, draw=cOrig!92!black] coordinates {(0,309.10) (1,299.97) (2,296.19)};
+\addplot[ybar, fill=cFused!82, draw=cFused!92!black] coordinates {(0,197.06) (1,224.96) (2,215.47)};
+\addplot[ybar, fill=cOursBatch!82, draw=cOursBatch!92!black] coordinates {(0,44.10) (1,65.01) (2,0.90)};
+\addplot[ybar, fill=cOurs!92, draw=cOurs!95!black] coordinates {(0,0.86) (1,0.86) (2,0.90)};
+
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:0.30,1.08) {0.9};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:1.30,1.08) {0.9};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:2.18,1.12) {0.9};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.4pt, inner ysep=1.9pt,
+      font=\fontsize{7.6}{8.6}\selectfont\bfseries, text=cOurs!92!black, align=center, anchor=north]
+    at (axis cs:1.0,34000) {Typical decode fits in $1{,}500\,\mu$s compute:\\$296$--$309\to \sim 0.9\,\mu$s/layer ($329$--$359\times$)};
+\end{axis}
+
+% (d) End-to-End Per-Layer Wall-Clock Latency
+\begin{axis}[
+    name=rxD,
+    at={($(rxC.east)+(1.78cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=6.55cm,
+    height=2.65cm,
+    ybar,
+    bar width=6.4pt,
+    xmin=-0.55, xmax=2.55,
+    ymin=0, ymax=3850,
+    ylabel={Layer Wall-Clock ($\mu$s)},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-2pt},
+    xtick={0,1,2},
+    xticklabels={{Mooncake-Conv\\(Kimi, 12.9K)}, {Mooncake-Agent\\(Kimi, 8.4K)}, {Bailian-Coder\\(Qwen, 5.6K)}},
+    xticklabel style={font=\fontsize{7.8}{8.8}\selectfont, align=center},
+    ytick={0, 500, 1000, 1500, 2000},
+    yticklabels={0, 500, 1{,}000, 1{,}500, 2{,}000},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[ybar, fill=cOrig!84, draw=cOrig!92!black] coordinates {(0,2106.28) (1,1995.33) (2,1840.53)};
+\addplot[ybar, fill=cFused!82, draw=cFused!92!black] coordinates {(0,2045.13) (1,1919.84) (2,1742.89)};
+\addplot[ybar, fill=cOursBatch!82, draw=cOursBatch!92!black] coordinates {(0,1663.24) (1,1676.58) (2,1549.17)};
+\addplot[ybar, fill=cOurs!92, draw=cOurs!95!black] coordinates {(0,1532.14) (1,1537.68) (2,1517.09)};
+
+\draw[densely dashed, color=black!58, line width=0.8pt] (axis cs:-0.55,1500) -- (axis cs:2.55,1500);
+
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:0.28,1580) {$-27.3\%$};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:1.28,1585) {$-22.9\%$};
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:2.28,1565) {$-17.6\%$};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.4pt, inner ysep=1.9pt,
+      font=\fontsize{7.6}{8.6}\selectfont\bfseries, text=cOurs!92!black, align=center, anchor=north]
+    at (axis cs:1.0,3720) {Mean E2E: $-17.6\%$ to $-27.3\%$ ($1{,}517$--$1{,}538\,\mu$s);\\hugs $1{,}500\,\mu$s floor ($13.1$--$19.9\times$ lower $T_{\mathrm{exp}}$)};
+\end{axis}
+
+\coordinate (rxSubY2) at ($(rxC.south)-(0,0.92cm)$);
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (rxC.south |- rxSubY2) {(c) P50 Per-Layer Exposed Latency $T_{\mathrm{exposed}}$};
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (rxD.south |- rxSubY2) {(d) End-to-End Per-Layer Latency};
+
+\path (current bounding box.west) coordinate (rxLeft) (current bounding box.east) coordinate (rxRight);
+\node[anchor=south] at ($(rxLeft |- rxA.north)!0.5!(rxRight |- rxA.north)+(0,0.20cm)$) {\pgfplotslegendfromname{rxSharedLeg}};
+\end{tikzpicture}

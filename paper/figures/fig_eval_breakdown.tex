@@ -1,0 +1,91 @@
+% Section 5.3 Figure 10: Overlap-Window Sensitivity Across Local PCIe & Disaggregated Remote RoCEv2
+% Native 1:1 width (~16.6 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}
+\begin{axis}[
+    name=winA,
+    scale only axis,
+    width=6.55cm,
+    height=2.30cm,
+    xmin=42, xmax=258,
+    ymin=-6, ymax=218,
+    xlabel={Trailing MoE \texttt{all-to-all} $T_{\mathrm{a2a}}$ ($\mu$s)},
+    ylabel={Exposed $T_{\mathrm{exposed}}$ ($\mu$s)},
+    xlabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={50, 100, 150, 200, 250},
+    ytick={0, 50, 100, 150},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\fill[cOurs!9] (axis cs:64,0) rectangle (axis cs:126,204);
+\node[font=\fontsize{7.6}{8.2}\selectfont\bfseries, text=black!65, anchor=north] at (axis cs:95,202) {EP=8 \texttt{a2a}};
+
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.7pt] coordinates {
+    (50,138.21) (80,108.13) (100,87.87) (130,58.80) (180,8.10) (250,1.50)
+};
+\addplot[color=cFused, dashed, line width=1.15pt, mark=triangle*, mark size=1.8pt, mark options={solid}] coordinates {
+    (50,132.69) (80,103.14) (100,83.33) (130,52.98) (180,3.42) (250,2.40)
+};
+\addplot[color=cOursBatch, line width=1.2pt, mark=o, mark size=1.7pt] coordinates {
+    (50,110.50) (80,80.42) (100,60.43) (130,30.82) (180,2.66) (250,2.69)
+};
+\addplot[color=cOurs, line width=1.45pt, mark=*, mark size=1.8pt] coordinates {
+    (50,2.91) (80,2.88) (100,2.91) (130,2.91) (180,2.88) (250,2.91)
+};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.6pt, inner ysep=2.2pt,
+      font=\fontsize{7.8}{8.8}\selectfont\bfseries, text=cOurs!92!black, align=right, anchor=north east]
+    at (axis cs:253,210) {Steady $2.9\,\mu$s across all \texttt{a2a}\\($30$--$47\times$ lower @ $50$--$100\,\mu$s)};
+\end{axis}
+
+\begin{axis}[
+    name=winB,
+    at={($(winA.east)+(1.78cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=6.55cm,
+    height=2.30cm,
+    xmin=-0.06, xmax=1.88,
+    ymin=-60, ymax=2420,
+    xlabel={Layer Compute Window $T_{\ell-1}^{\mathrm{layer}}$ (ms, 2 QPs)},
+    ylabel={Exposed $T_{\mathrm{exposed}}$ ($\mu$s)},
+    xlabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0, 0.4, 0.8, 1.2, 1.5, 1.8},
+    ytick={0, 500, 1000, 1500, 2000},
+    yticklabels={0, 500, 1{,}000, 1{,}500, 2{,}000},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28},
+    legend to name=winFourSysLeg,
+    legend style={legend columns=4, font=\fontsize{8.1}{8.9}\selectfont, draw=gray!42, fill=white, inner xsep=3.5pt, inner ysep=1.8pt, column sep=4.5pt}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.7pt] coordinates {
+    (0,1700.08) (0.2,1449.41) (0.5,1130.93) (1.0,958.27) (1.2,738.48) (1.5,706.32) (1.8,688.99)
+};
+\addplot[color=cFused, dashed, line width=1.15pt, mark=triangle*, mark size=1.8pt, mark options={solid}] coordinates {
+    (0,1673.09) (0.2,1327.07) (0.5,988.24) (1.0,605.81) (1.2,451.65) (1.5,441.02) (1.8,422.22)
+};
+\addplot[color=cOursBatch, line width=1.2pt, mark=o, mark size=1.7pt] coordinates {
+    (0,1149.30) (0.2,913.20) (0.5,646.70) (1.0,101.62) (1.2,84.27) (1.5,65.42) (1.8,45.65)
+};
+\addplot[color=cOurs, line width=1.45pt, mark=*, mark size=1.8pt] coordinates {
+    (0,1161.02) (0.2,914.67) (0.5,635.17) (1.0,126.50) (1.2,2.94) (1.5,2.93) (1.8,2.94)
+};
+\legend{MFlashKV (Pipelined), MFlashKV (Fused), \sys{} (w/o Bulk Copy), \sys{}}
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.6pt, inner ysep=2.2pt,
+      font=\fontsize{7.8}{8.8}\selectfont\bfseries, text=cOurs!92!black, align=right, anchor=north east]
+    at (axis cs:1.84,2340) {$T{=}0$: $1.44$--$1.46\times$ faster (RDMA)\\$T{\ge}1.2\,$ms: $2.9\,\mu$s ($144$--$251\times$)};
+\end{axis}
+
+\coordinate (winSubY) at ($(winA.south)-(0,1.02cm)$);
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (winA.south |- winSubY) {(a) Local Trailing \texttt{all-to-all} Sweep (4 QPs)};
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (winB.south |- winSubY) {(b) Remote RoCEv2 Window Sweep (2 QPs)};
+
+\path (current bounding box.west) coordinate (winLeft) (current bounding box.east) coordinate (winRight);
+\node[anchor=south] at ($(winLeft |- winA.north)!0.5!(winRight |- winA.north)+(0,0.20cm)$) {\pgfplotslegendfromname{winFourSysLeg}};
+\end{tikzpicture}

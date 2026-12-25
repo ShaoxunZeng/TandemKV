@@ -1,0 +1,91 @@
+% Section 5.4 Figure 12: Compact 8 B Queue Submission Scaling & Two-Stage Finish Collapse
+% Native 1:1 width (~16.6 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}
+\begin{axis}[
+    name=scA,
+    scale only axis,
+    width=6.55cm,
+    height=2.85cm,
+    xmin=-0.25, xmax=8.25,
+    ymin=0, ymax=94,
+    xlabel={Decode Batch Size ($\mathrm{BS}=1\to 512$)},
+    ylabel={GPU \texttt{Issue} ($\mu$s)},
+    xlabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0,1,2,3,4,5,6,7,8},
+    xticklabels={1,4,8,16,32,64,128,256,512},
+    ytick={0, 25, 50, 75},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28},
+    legend to name=ablFourSysLeg,
+    legend style={legend columns=4, font=\fontsize{8.1}{8.9}\selectfont, draw=gray!42, fill=white, inner xsep=3.5pt, inner ysep=1.8pt, column sep=4.5pt}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.7pt] coordinates {
+    (0,5.02) (1,5.02) (2,5.22) (3,5.76) (4,8.16) (5,11.71) (6,18.21) (7,34.14) (8,63.55)
+};
+\addplot[color=cFused, dashed, line width=1.15pt, mark=triangle*, mark size=1.8pt, mark options={solid}] coordinates {
+    (0,5.06) (1,5.06) (2,5.18) (3,5.76) (4,8.21) (5,11.71) (6,18.27) (7,34.38) (8,64.02)
+};
+\addplot[color=cOursBatch, line width=1.2pt, mark=o, mark size=1.7pt] coordinates {
+    (0,4.67) (1,4.54) (2,4.70) (3,5.92) (4,5.86) (5,6.98) (6,10.18) (7,15.81) (8,23.90)
+};
+\addplot[color=cOurs, line width=1.45pt, mark=*, mark size=1.75pt] coordinates {
+    (0,4.83) (1,4.70) (2,4.80) (3,5.89) (4,6.51) (5,7.07) (6,10.34) (7,16.03) (8,24.02)
+};
+\legend{MFlashKV (Pipelined), MFlashKV (Fused), \sys{} (w/o Bulk Copy), \sys{}}
+
+\draw[<->, >=stealth, color=cOurs!88!black, line width=0.95pt] (axis cs:8,26.5) -- (axis cs:8,61.5);
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.6pt, inner ysep=2.2pt,
+      font=\fontsize{7.8}{8.8}\selectfont\bfseries, text=cOurs!92!black, align=left, anchor=north west]
+    at (axis cs:0.0,90.5) {8\,B queue cuts \texttt{Issue} $2.66\times$ @ BS=512\\(both \sys{} variants share 8\,B queue)};
+\end{axis}
+
+\begin{axis}[
+    name=scB,
+    at={($(scA.east)+(1.78cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=6.55cm,
+    height=2.85cm,
+    xmin=-0.05, xmax=1.88,
+    ymin=-45, ymax=1580,
+    xlabel={Layer Compute Window $T_{\ell-1}^{\mathrm{layer}}$ (ms)},
+    ylabel={\texttt{Finish} P50 ($\mu$s)},
+    xlabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0, 0.4, 0.8, 1.2, 1.5, 1.8},
+    ytick={0, 300, 600, 900, 1200},
+    yticklabels={0, 300, 600, 900, 1{,}200},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.7pt] coordinates {
+    (0,1101.25) (0.2,932.50) (0.4,735.01) (0.6,550.08) (1.0,201.79) (1.2,159.04) (1.5,159.57) (1.8,159.09)
+};
+\addplot[color=cFused, dashed, line width=1.15pt, mark=triangle*, mark size=1.8pt, mark options={solid}] coordinates {
+    (0,1112.48) (0.2,925.06) (0.4,743.18) (0.6,579.20) (1.0,221.10) (1.2,155.22) (1.5,153.15) (1.8,153.23)
+};
+\addplot[color=cOursBatch, line width=1.2pt, mark=o, mark size=1.7pt] coordinates {
+    (0,1107.89) (0.2,913.95) (0.4,739.10) (0.6,552.48) (1.0,197.60) (1.2,136.05) (1.5,134.26) (1.8,134.11)
+};
+\addplot[color=cOurs, line width=1.45pt, mark=*, mark size=1.75pt] coordinates {
+    (0,1108.59) (0.2,941.25) (0.4,734.78) (0.6,555.10) (1.0,192.16) (1.2,8.27) (1.5,0.93) (1.8,0.93)
+};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.6pt, inner ysep=2.2pt,
+      font=\fontsize{7.7}{8.7}\selectfont\bfseries, text=cOurs!92!black, align=right, anchor=north east]
+    at (axis cs:1.84,1525) {At $1.5\,$ms: Stage~1 cuts $25.3\,\mu$s CQE poll\\Stage~2 hides $133.3\,\mu$s copy $\to \mathbf{0.9\,\mu\mathrm{s}}$};
+\draw[->, >=stealth, color=cOurs!88!black, line width=0.9pt] (axis cs:1.50,1115) -- (axis cs:1.50,65);
+\end{axis}
+
+\coordinate (scSubY) at ($(scA.south)-(0,1.02cm)$);
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (scA.south |- scSubY) {(a) Compact 8\,B Queue vs.\ 64\,B SQE Scaling};
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (scB.south |- scSubY) {(b) Local \texttt{Finish} Latency Across Windows};
+
+\path (current bounding box.west) coordinate (scLeft) (current bounding box.east) coordinate (scRight);
+\node[anchor=south] at ($(scLeft |- scA.north)!0.5!(scRight |- scA.north)+(0,0.20cm)$) {\pgfplotslegendfromname{ablFourSysLeg}};
+\end{tikzpicture}

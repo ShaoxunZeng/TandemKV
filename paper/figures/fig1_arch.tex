@@ -1,0 +1,263 @@
+% Section 4 Figure 3: Cooperative CPU-GPU System Architecture (GPU | CPU | NVMe SSDs)
+% Native 1:1 width (16.60 cm = \textwidth) with caption-comparable 7.8-9.5 pt typography.
+\begin{tikzpicture}[
+    x=1cm, y=1cm,
+    font=\sffamily,
+    >=Latex,
+    tier/.style={draw=black!68, line width=0.62pt, rounded corners=1.5pt, fill=black!1.5},
+    modA/.style={draw=cOurs!80!black, line width=0.55pt, rounded corners=1.0pt, fill=white},
+    modB/.style={draw=cPlan!78!black, line width=0.55pt, rounded corners=1.0pt, fill=white},
+    modC/.style={draw=cOrig!82!black, line width=0.55pt, rounded corners=1.0pt, fill=white},
+    chip/.style={draw=black!60, line width=0.48pt, rounded corners=0.8pt, fill=black!5},
+    cell/.style={draw=black!55, line width=0.38pt, rounded corners=0.5pt, fill=white},
+    badge/.style={circle, text=white, inner sep=0.7pt, minimum size=11.0pt, font=\sffamily\fontsize{7.8}{8.0}\selectfont\bfseries},
+    pill/.style={rounded corners=1.2pt, inner xsep=2.6pt, inner ysep=1.2pt, font=\sffamily\fontsize{7.5}{7.9}\selectfont\bfseries},
+    arrA/.style={<->, line width=0.85pt, densely dashed, draw=cOurs!88!black},
+    arrB/.style={<->, line width=0.85pt, densely dashed, draw=cPlan!85!black},
+    arrC/.style={->, line width=1.12pt, draw=cOrig!88!black}
+]
+\useasboundingbox (0.00, 0.00) rectangle (16.60, 8.20);
+
+% =========================================================================================
+% 1. LEFT TIER: GPU (x: 0.00 .. 5.26)
+% =========================================================================================
+\draw[tier] (0.00, 0.56) rectangle (5.26, 8.16);
+\fill[black!82] (0.00, 7.64) rectangle (5.26, 8.16);
+\node[anchor=west, font=\fontsize{9.4}{9.8}\selectfont\bfseries, text=white] at (0.16, 7.90) {GPU};
+\node[anchor=east, font=\fontsize{7.8}{8.2}\selectfont, text=white!90] at (5.12, 7.90) {Compute, Lookup \& Copy};
+
+% --- LLM Compute SMs (y: 6.58 .. 7.50) ---
+\draw[chip, fill=white] (0.14, 6.58) rectangle (5.12, 7.50);
+\node[anchor=west, font=\fontsize{8.4}{8.8}\selectfont\bfseries, text=black!88] at (0.24, 7.22) {LLM Compute (SMs)};
+\node[anchor=west, font=\fontsize{7.8}{8.2}\selectfont, text=black!66] at (0.24, 6.84) {Attn \& MoE kernels};
+\foreach \r in {0,1} {
+    \foreach \c in {0,1,2} {
+        \filldraw[draw=black!50, line width=0.35pt, fill=black!12] (3.14+\c*0.62, 6.68+\r*0.38) rectangle ++(0.54, 0.30);
+        \node[font=\fontsize{7.2}{7.5}\selectfont\bfseries, text=black!75] at (3.41+\c*0.62, 6.83+\r*0.38) {SM};
+    }
+}
+
+% --- (a) GPU-CPU Queue (UVA) (y: 4.70 .. 6.42) ---
+\draw[modA] (0.14, 4.70) rectangle (5.12, 6.42);
+\fill[cOurs!12] (0.14, 5.96) rectangle (5.12, 6.42);
+\draw[cOurs!50!black, line width=0.35pt] (0.14, 5.96) -- (5.12, 5.96);
+\node[badge, fill=cOurs!88!black] at (0.40, 6.19) {a};
+\node[anchor=west, font=\fontsize{8.4}{8.8}\selectfont\bfseries, text=black!88] at (0.64, 6.19) {GPU--CPU Queue (UVA)};
+
+\node[anchor=west, font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=cOurs!88!black] at (0.22, 5.60) {Out};
+\foreach \i/\t in {0/id$_0$, 1/id$_1$, 2/$\cdots$} {
+    \filldraw[cell, fill=cOurs!8, draw=cOurs!70!black] (0.86+\i*0.80, 5.40) rectangle ++(0.72, 0.40);
+    \node[font=\fontsize{7.6}{8.0}\selectfont, text=black!86] at (1.22+\i*0.80, 5.60) {\t};
+}
+\filldraw[cell, fill=cOurs!24, draw=cOurs!85!black] (3.32, 5.40) rectangle (4.98, 5.80);
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=black!88] at (4.15, 5.60) {\texttt{sub\_seq}};
+
+\node[anchor=west, font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=cOursBatch!90!black] at (0.22, 5.04) {In};
+\foreach \i/\b/\fc in {0/1/cOurs!26, 1/1/cOurs!26, 2/0/white, 3/1/cOurs!26} {
+    \filldraw[cell, fill=\fc, draw=cOursBatch!75!black] (0.86+\i*0.58, 4.86) rectangle ++(0.50, 0.36);
+    \node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=black!84] at (1.11+\i*0.58, 5.04) {\b};
+}
+\filldraw[cell, fill=cOursBatch!18, draw=cOursBatch!85!black] (3.32, 4.86) rectangle (4.98, 5.22);
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=black!88] at (4.15, 5.04) {\texttt{done\_seq}};
+
+% --- (b) HBM Block Address & Epoch Tables (y: 2.74 .. 4.54) ---
+\draw[modB] (0.14, 2.74) rectangle (5.12, 4.54);
+\fill[cPlan!12] (0.14, 4.08) rectangle (5.12, 4.54);
+\draw[cPlan!50!black, line width=0.35pt] (0.14, 4.08) -- (5.12, 4.08);
+\node[badge, fill=cPlan!85!black] at (0.40, 4.31) {b};
+\node[anchor=west, font=\fontsize{8.3}{8.7}\selectfont\bfseries, text=black!88] at (0.64, 4.31) {HBM Addr \& Epoch Tables};
+
+\foreach \i/\txt/\fc/\tc in {
+    0/{A$\to$S3}/cOurs!11/black!88,
+    1/{B$\to$S4}/cOurs!11/black!88,
+    2/{C$\to$Miss}/cFused!15/cFused!95!black} {
+    \filldraw[cell, fill=\fc, draw=cPlan!65!black] (0.26+\i*1.58, 3.54) rectangle ++(1.48, 0.42);
+    \node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=\tc] at (1.00+\i*1.58, 3.75) {\txt};
+}
+\draw[draw=cPlan!80!black, line width=0.48pt, fill=cPlan!8, rounded corners=0.8pt] (0.26, 2.86) rectangle (4.98, 3.40);
+\node[anchor=west, font=\fontsize{7.7}{8.1}\selectfont\bfseries, text=cPlan!90!black] at (0.34, 3.13) {Cand.\ Ring:};
+\foreach \i/\v in {0/{Slot 4}, 1/{Slot 7}} {
+    \filldraw[cell, fill=white, draw=cPlan!70!black] (2.34+\i*1.06, 2.95) rectangle ++(0.96, 0.36);
+    \node[font=\fontsize{7.5}{7.9}\selectfont\bfseries, text=black!86] at (2.82+\i*1.06, 3.13) {\v};
+}
+\node[font=\fontsize{8.2}{8.5}\selectfont\bfseries, text=cPlan!85!black] at (4.72, 3.13) {$\cdots$};
+
+% --- (c) Bulk Copy Engine & HBM KV Pool (y: 0.72 .. 2.58) ---
+\draw[modC] (0.14, 0.72) rectangle (5.12, 2.58);
+\fill[cOrig!12] (0.14, 2.12) rectangle (5.12, 2.58);
+\draw[cOrig!50!black, line width=0.35pt] (0.14, 2.12) -- (5.12, 2.12);
+\node[badge, fill=cOrig!85!black] at (0.40, 2.35) {c};
+\node[anchor=west, font=\fontsize{8.3}{8.7}\selectfont\bfseries, text=black!88] at (0.64, 2.35) {Bulk Copy \& HBM KV Pool};
+
+\foreach \r in {0,1} {
+    \foreach \c/\fc/\lbl in {0/black!10/KV, 1/cOrig!28/4K, 2/black!10/KV} {
+        \filldraw[cell, fill=\fc, draw=cOrig!72!black] (0.26+\c*0.80, 0.88+\r*0.56) rectangle ++(0.70, 0.44);
+        \node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!84] at (0.61+\c*0.80, 1.10+\r*0.56) {\lbl};
+    }
+}
+\draw[<-, line width=0.95pt, draw=cOrig!88!black] (2.68, 1.40) -- (3.12, 1.40);
+\draw[draw=cOrig!85!black, line width=0.52pt, fill=cOrig!14, rounded corners=0.9pt] (3.14, 0.90) rectangle (4.98, 1.92);
+\node[font=\fontsize{8.4}{8.8}\selectfont\bfseries, text=cOrig!92!black] at (4.06, 1.58) {Bulk Copy};
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!74] at (4.06, 1.18) {(e.g., TMA)};
+
+
+% =========================================================================================
+% 2. CENTER TIER: CPU (x: 6.80 .. 12.06)
+% =========================================================================================
+\draw[tier] (6.80, 0.56) rectangle (12.06, 8.16);
+\fill[black!82] (6.80, 7.64) rectangle (12.06, 8.16);
+\node[anchor=west, font=\fontsize{9.4}{9.8}\selectfont\bfseries, text=white] at (6.96, 7.90) {CPU};
+\node[anchor=east, font=\fontsize{7.8}{8.2}\selectfont, text=white!90] at (11.92, 7.90) {1--2 Cores + Host DRAM};
+
+% --- Pinned CPU Cores (y: 6.58 .. 7.50) ---
+\draw[chip, fill=white] (6.94, 6.58) rectangle (11.92, 7.50);
+\filldraw[draw=cOursBatch!80!black, line width=0.45pt, fill=cOursBatch!10, rounded corners=0.7pt] (7.06, 6.68) rectangle (9.36, 7.40);
+\node[font=\fontsize{8.1}{8.5}\selectfont\bfseries, text=cOursBatch!95!black] at (8.21, 7.18) {Core 0: I/O};
+\node[font=\fontsize{7.6}{8.0}\selectfont, text=black!72] at (8.21, 6.86) {NVMe / RDMA};
+
+\filldraw[draw=cPlan!80!black, line width=0.45pt, fill=cPlan!10, rounded corners=0.7pt] (9.50, 6.68) rectangle (11.80, 7.40);
+\node[font=\fontsize{8.1}{8.5}\selectfont\bfseries, text=cPlan!92!black] at (10.65, 7.18) {Core 1: Eviction};
+\node[font=\fontsize{7.6}{8.0}\selectfont, text=black!72] at (10.65, 6.86) {LRU/\texttt{RadixTree}};
+
+% --- (a) User-Space I/O Driver (y: 4.70 .. 6.42) ---
+\draw[modA, draw=cOursBatch!82!black] (6.94, 4.70) rectangle (11.92, 6.42);
+\fill[cOursBatch!12] (6.94, 5.96) rectangle (11.92, 6.42);
+\draw[cOursBatch!50!black, line width=0.35pt] (6.94, 5.96) -- (11.92, 5.96);
+\node[badge, fill=cOurs!88!black] at (7.20, 6.19) {a};
+\node[anchor=west, font=\fontsize{8.3}{8.7}\selectfont\bfseries, text=black!88] at (7.44, 6.19) {User-Space NVMe / RDMA};
+
+\filldraw[cell, fill=cOurs!12, draw=cOurs!75!black] (7.04, 5.30) rectangle (8.18, 5.76);
+\node[font=\fontsize{7.5}{7.9}\selectfont\bfseries, text=black!86] at (7.61, 5.53) {8\,B IDs};
+\draw[->, line width=0.72pt, draw=cOursBatch!85!black] (8.21, 5.53) -- (8.46, 5.53);
+\foreach \i/\t in {0/SQE$_0$, 1/SQE$_1$} {
+    \filldraw[cell, fill=cIssue!16, draw=cIssue!80!black] (8.50+\i*1.08, 5.30) rectangle ++(0.98, 0.46);
+    \node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!86] at (8.99+\i*1.08, 5.53) {\t};
+}
+\filldraw[cell, fill=cFused!22, draw=cFused!82!black] (10.74, 5.30) rectangle (11.78, 5.76);
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!88] at (11.26, 5.53) {\texttt{sqdb}};
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!68] at (9.43, 4.96) {64\,B SQE/WQE in host DRAM};
+
+% --- (b) Async CPU Cache Maintenance (y: 2.74 .. 4.54) ---
+\draw[modB] (6.94, 2.74) rectangle (11.92, 4.54);
+\fill[cPlan!12] (6.94, 4.08) rectangle (11.92, 4.54);
+\draw[cPlan!50!black, line width=0.35pt] (6.94, 4.08) -- (11.92, 4.08);
+\node[badge, fill=cPlan!85!black] at (7.20, 4.31) {b};
+\node[anchor=west, font=\fontsize{8.3}{8.7}\selectfont\bfseries, text=black!88] at (7.44, 4.31) {Async Eviction (Pluggable)};
+
+\node[anchor=west, font=\fontsize{7.5}{7.9}\selectfont\bfseries, text=cPlan!90!black] at (7.06, 3.86) {Cold};
+\node[anchor=east, font=\fontsize{7.5}{7.9}\selectfont\bfseries, text=black!64] at (9.80, 3.86) {Hot};
+\foreach \i/\lbl/\fc in {0/{S4}/cPlan!22, 1/{S7}/cPlan!12, 2/{S3}/cPlan!5} {
+    \filldraw[draw=cPlan!78!black, line width=0.42pt, fill=\fc, rounded corners=0.7pt] (7.06+\i*0.98, 3.24) rectangle ++(0.76, 0.42);
+    \node[font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=black!86] at (7.44+\i*0.98, 3.45) {\lbl};
+}
+\draw[<->, line width=0.55pt, draw=cPlan!85!black] (7.83, 3.45) -- (8.03, 3.45);
+\draw[<->, line width=0.55pt, draw=cPlan!85!black] (8.81, 3.45) -- (9.01, 3.45);
+\node[anchor=west, font=\fontsize{7.6}{8.0}\selectfont, text=black!68] at (7.06, 2.94) {Queues cold slots};
+
+\draw[draw=black!42, line width=0.38pt, fill=black!3, rounded corners=0.8pt] (10.02, 2.86) rectangle (11.80, 3.94);
+\filldraw[draw=cPlan!80!black, fill=cPlan!24, line width=0.4pt] (10.91, 3.74) circle (0.09);
+\filldraw[draw=cPlan!80!black, fill=cPlan!15, line width=0.4pt] (10.50, 3.42) circle (0.09);
+\filldraw[draw=cPlan!80!black, fill=cPlan!15, line width=0.4pt] (11.32, 3.42) circle (0.09);
+\draw[cPlan!80!black, line width=0.48pt] (10.84, 3.67) -- (10.57, 3.49);
+\draw[cPlan!80!black, line width=0.48pt] (10.98, 3.67) -- (11.25, 3.49);
+\node[font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=black!82] at (10.91, 3.06) {\texttt{RadixTree}};
+
+% --- (c) Active SSD Proxy & DRAM Staging (y: 0.72 .. 2.58) ---
+\draw[modC] (6.94, 0.72) rectangle (11.92, 2.58);
+\fill[cOrig!12] (6.94, 2.12) rectangle (11.92, 2.58);
+\draw[cOrig!50!black, line width=0.35pt] (6.94, 2.12) -- (11.92, 2.12);
+\node[badge, fill=cOrig!85!black] at (7.20, 2.35) {c};
+\node[anchor=west, font=\fontsize{8.3}{8.7}\selectfont\bfseries, text=black!88] at (7.44, 2.35) {Active Proxy \& Staging};
+
+\foreach \i in {0,1,2} {
+    \filldraw[cell, fill=cOrig!22, draw=cOrig!80!black] (7.06+\i*0.80, 1.32) rectangle ++(0.72, 0.48);
+    \node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!86] at (7.42+\i*0.80, 1.56) {4K};
+}
+\filldraw[cell, fill=cOurs!16, draw=cOurs!78!black] (9.68, 1.32) rectangle (10.68, 1.80);
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!86] at (10.18, 1.56) {CQE};
+\filldraw[cell, fill=cFused!20, draw=cFused!80!black] (10.78, 1.32) rectangle (11.78, 1.80);
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!88] at (11.28, 1.56) {\texttt{cqdb}};
+
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!68] at (8.22, 0.98) {Staging DRAM};
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!68] at (10.73, 0.98) {Local CQ poll};
+
+
+% =========================================================================================
+% 3. RIGHT TIER: NVMe SSDs — LOCAL & REMOTE (x: 13.42 .. 16.60)
+% =========================================================================================
+\draw[tier] (13.42, 0.56) rectangle (16.60, 8.16);
+\fill[black!82] (13.42, 7.64) rectangle (16.60, 8.16);
+\node[anchor=west, font=\fontsize{9.4}{9.8}\selectfont\bfseries, text=white] at (13.58, 7.90) {NVMe SSDs};
+
+% --- Top Sub-Panel: Local PCIe NVMe SSDs (y: 4.30 .. 7.50) ---
+\draw[draw=cOurs!72!black, line width=0.52pt, rounded corners=1.0pt, fill=white] (13.56, 4.30) rectangle (16.46, 7.50);
+\node[font=\fontsize{8.4}{8.8}\selectfont\bfseries, text=black!88] at (15.01, 7.22) {Local PCIe SSDs};
+\draw[black!60, line width=0.85pt] (13.84, 6.72) -- (16.18, 6.72);
+\node[fill=white, inner xsep=2.5pt, font=\fontsize{7.6}{8.0}\selectfont\bfseries, text=black!68] at (15.01, 6.72) {PCIe Gen4 / Gen5};
+
+\foreach \i/\lbl in {0/SSD 0, 1/SSD $N$} {
+    \pgfmathsetmacro{\sx}{13.72 + \i*1.38}
+    \draw[black!60, line width=0.6pt] (\sx+0.60, 6.72) -- (\sx+0.60, 6.32);
+    \filldraw[draw=cOurs!80!black, line width=0.52pt, fill=cOurs!9, rounded corners=0.9pt] (\sx, 4.52) rectangle ++(1.20, 1.80);
+    \foreach \r in {0,1} {
+        \foreach \c in {0,1} {
+            \filldraw[draw=cOurs!65!black, line width=0.3pt, fill=white] (\sx+0.14+\c*0.50, 5.14+\r*0.50) rectangle ++(0.42, 0.36);
+        }
+    }
+    \node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!86] at (\sx+0.60, 4.80) {\lbl};
+}
+
+% --- Bottom Sub-Panel: Remote RoCEv2 SSD Pools (y: 0.72 .. 4.06) ---
+\draw[draw=cOursBatch!78!black, line width=0.52pt, rounded corners=1.0pt, fill=white] (13.56, 0.72) rectangle (16.46, 4.06);
+\node[font=\fontsize{8.4}{8.8}\selectfont\bfseries, text=black!88] at (15.01, 3.78) {Remote SSD Pools};
+\filldraw[draw=cOursBatch!85!black, line width=0.5pt, fill=cOursBatch!14, rounded corners=2.2pt] (13.76, 3.00) rectangle (16.26, 3.44);
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=cOursBatch!95!black] at (15.01, 3.22) {RoCEv2 Fabric};
+
+\foreach \i/\lbl in {0/Pool 0, 1/Pool $M$} {
+    \pgfmathsetmacro{\rx}{13.72 + \i*1.38}
+    \draw[<->, draw=cOursBatch!80!black, line width=0.55pt] (\rx+0.60, 3.00) -- (\rx+0.60, 2.58);
+    \filldraw[draw=cOursBatch!80!black, line width=0.52pt, fill=cOursBatch!8, rounded corners=0.9pt] (\rx, 0.94) rectangle ++(1.20, 1.64);
+    \filldraw[draw=cOursBatch!65!black, line width=0.32pt, fill=white] (\rx+0.14, 2.02) rectangle ++(0.92, 0.34);
+    \filldraw[draw=cOursBatch!65!black, line width=0.32pt, fill=white] (\rx+0.14, 1.54) rectangle ++(0.92, 0.34);
+    \fill[cOurs!85!black] (\rx+0.92, 2.19) circle (0.048);
+    \fill[cOurs!85!black] (\rx+0.92, 1.71) circle (0.048);
+    \node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!86] at (\rx+0.60, 1.22) {\lbl};
+}
+
+
+% =========================================================================================
+% INTER-TIER ARROWS WITH CRISP PILL LABELS
+% =========================================================================================
+% GPU <-> CPU (x: 5.12 .. 6.94, center = 6.03)
+\draw[arrA] (5.12, 5.48) -- (6.94, 5.48);
+\node[pill, fill=cOurs!10, text=cOurs!90!black] at (6.03, 5.82) {8\,B ID/State};
+
+\draw[->, line width=0.85pt, densely dashed, draw=cOrig!88!black] (5.12, 3.88) -- (6.94, 3.88);
+\node[pill, fill=cOrig!10, text=cOrig!92!black] at (6.03, 4.22) {Access Log};
+\draw[->, line width=0.85pt, densely dashed, draw=cPlan!85!black] (6.94, 3.12) -- (5.12, 3.12);
+\node[pill, fill=cPlan!10, text=cPlan!90!black] at (6.03, 3.46) {Candidates};
+
+\draw[arrC] (6.94, 1.48) -- (5.12, 1.48);
+\node[pill, fill=cOrig!12, text=cOrig!92!black] at (6.03, 1.82) {4\,KiB Copy};
+
+% CPU <-> NVMe SSDs (x: 11.92 .. 13.56, center = 12.74)
+\draw[->, line width=0.85pt, densely dashed, draw=cOursBatch!90!black] (11.92, 5.52) -- (13.56, 5.52);
+\draw[->, line width=0.85pt, densely dashed, draw=cOursBatch!90!black] (12.92, 5.52) -- (12.92, 3.22) -- (13.56, 3.22);
+\node[pill, fill=cOursBatch!10, text=cOursBatch!95!black] at (12.74, 5.88) {SQE/WQE};
+
+\draw[arrC] (13.56, 1.56) -- (11.92, 1.56);
+\draw[white, line width=2.8pt] (13.18, 3.36) -- (13.18, 3.08);
+\draw[line width=1.12pt, draw=cOrig!88!black] (13.56, 4.78) -- (13.18, 4.78) -- (13.18, 1.56);
+\node[pill, fill=cOrig!12, text=cOrig!92!black] at (12.74, 1.18) {4\,KiB+CQE};
+
+% Bottom clean legend strip (y = 0.22)
+\draw[arrA] (0.30, 0.22) -- (1.06, 0.22);
+\node[anchor=west, font=\fontsize{8.5}{9.0}\selectfont, text=black!84] at (1.16, 0.22) {\textbf{(a)} Compact I/O control};
+
+\draw[arrB] (5.76, 0.22) -- (6.52, 0.22);
+\node[anchor=west, font=\fontsize{8.5}{9.0}\selectfont, text=black!84] at (6.62, 0.22) {\textbf{(b)} Async eviction maintenance};
+
+\draw[arrC] (11.42, 0.22) -- (12.18, 0.22);
+\node[anchor=west, font=\fontsize{8.5}{9.0}\selectfont, text=black!84] at (12.28, 0.22) {\textbf{(c)} Overlapped 4\,KiB data path};
+
+\end{tikzpicture}

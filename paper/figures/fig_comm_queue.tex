@@ -1,0 +1,147 @@
+% Section 4.1 Figure: GPU-CPU Communication Queue Synchronization & Compact Descriptor Formats
+% Exact bounding box [0.00, 18.00] x [-0.38, 4.70] guarantees 100% flush alignment with \textwidth.
+\begin{tikzpicture}[
+    x=1cm, y=1cm,
+    font=\sffamily,
+    >=Latex,
+    box/.style={draw=black!58, line width=0.45pt, rounded corners=0.8pt, fill=white},
+    gpubox/.style={draw=cOurs!78!black, line width=0.5pt, rounded corners=0.8pt, fill=cOurs!6},
+    cpubox/.style={draw=cOursBatch!82!black, line width=0.5pt, rounded corners=0.8pt, fill=cOursBatch!6},
+    oldbox/.style={draw=cFused!75!black, line width=0.45pt, rounded corners=0.6pt, fill=cFused!6},
+    syncarr/.style={->, line width=0.7pt, draw=cOurs!85!black}
+]
+\useasboundingbox (0.00, -0.38) rectangle (18.00, 4.70);
+
+% =========================================================================================
+% (a) LEFT PANEL: LOCK-FREE UVA SYNCHRONIZATION & VISIBILITY PROTOCOL (x: 0.00 .. 8.70)
+% =========================================================================================
+\node[anchor=north, inner sep=0pt, font=\scriptsize\bfseries, text=black!90]
+    at (4.35, -0.08) {(a) Lock-Free Release--Acquire Synchronization over UVA};
+\draw[draw=black!42, line width=0.45pt] (0.00, 0.06) rectangle (8.70, 4.66);
+
+% Left endpoint: GPU SMs
+\draw[box, fill=black!3] (0.16, 0.22) rectangle (2.16, 4.50);
+\node[anchor=north, font=\fontsize{5.4}{5.8}\selectfont\bfseries, text=black!88] at (1.16, 4.40) {GPU SMs};
+
+\draw[gpubox] (0.26, 2.74) rectangle (2.06, 3.96);
+\node[font=\fontsize{4.9}{5.3}\selectfont\bfseries, text=black!88] at (1.16, 3.72) {1. Publish Demands};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!72] at (1.16, 3.38) {Write IDs + group sync};
+\node[font=\fontsize{4.4}{4.8}\selectfont\bfseries, text=cOurs!88!black] at (1.16, 3.00) {System release store};
+
+\draw[gpubox] (0.26, 0.44) rectangle (2.06, 1.86);
+\node[font=\fontsize{4.9}{5.3}\selectfont\bfseries, text=black!88] at (1.16, 1.62) {4. Consume \& Copy};
+\node[font=\fontsize{4.4}{4.8}\selectfont\bfseries, text=cOurs!88!black] at (1.16, 1.28) {System acquire load};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!72] at (1.16, 0.96) {Async-proxy fence};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!72] at (1.16, 0.68) {$\to$ Bulk KV copy};
+
+% Center: GPU-CPU Communication Queue (UVA, 128 B cache-line isolated)
+\draw[draw=cOurs!75!black, line width=0.52pt, rounded corners=1.0pt, fill=cOurs!4] (2.68, 0.22) rectangle (6.02, 4.50);
+\node[anchor=north, font=\fontsize{5.3}{5.7}\selectfont\bfseries, text=black!88] at (4.35, 4.40) {GPU--CPU Queue (UVA)};
+\node[anchor=north, font=\fontsize{4.5}{4.9}\selectfont, text=black!65] at (4.35, 4.14) {128\,B cache-line isolated};
+
+% g2c channel
+\draw[box] (2.82, 2.58) rectangle (5.88, 3.84);
+\node[anchor=west, font=\fontsize{4.8}{5.2}\selectfont\bfseries, text=black!86] at (2.90, 3.64) {Submission Line (128\,B)};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont, text=black!74] at (2.90, 3.34) {Payload: \texttt{req\_blocks[]} (8\,B $\times w$)};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont, text=black!74] at (2.90, 3.06) {Header: \texttt{wave\_count}, \texttt{op}};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont\bfseries, text=cOurs!88!black] at (2.90, 2.78) {Flag: monotonic \texttt{submit\_seq}};
+
+% Padding divider
+\draw[black!35, densely dashed, line width=0.4pt] (2.82, 2.26) -- (5.88, 2.26);
+\node[fill=cOurs!4, inner sep=1.2pt, font=\fontsize{4.3}{4.6}\selectfont, text=black!60] at (4.35, 2.26) {Zero false sharing};
+
+% c2g channel
+\draw[box] (2.82, 0.44) rectangle (5.88, 1.94);
+\node[anchor=west, font=\fontsize{4.8}{5.2}\selectfont\bfseries, text=black!86] at (2.90, 1.72) {Completion Lines ($3\times 128$\,B)};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont, text=black!74] at (2.90, 1.40) {Stream: \texttt{ready\_bitmap[32]} (256\,B)};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont, text=black!74] at (2.90, 1.08) {Status: \texttt{nvme\_errors} (4\,B)};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont\bfseries, text=cOursBatch!92!black] at (2.90, 0.72) {Flag: monotonic \texttt{done\_seq}};
+
+% Right endpoint: Pinned CPU Proxy
+\draw[box, fill=black!3] (6.54, 0.22) rectangle (8.54, 4.50);
+\node[anchor=north, font=\fontsize{5.4}{5.8}\selectfont\bfseries, text=black!88] at (7.54, 4.40) {CPU Proxy};
+
+\draw[cpubox] (6.64, 2.74) rectangle (8.44, 3.96);
+\node[font=\fontsize{4.9}{5.3}\selectfont\bfseries, text=black!88] at (7.54, 3.72) {2. Pull \& Issue};
+\node[font=\fontsize{4.4}{4.8}\selectfont\bfseries, text=cOursBatch!92!black] at (7.54, 3.36) {Acquire flag load};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!72] at (7.54, 2.98) {64\,B SQEs + \texttt{sqdb}};
+
+\draw[cpubox] (6.64, 0.44) rectangle (8.44, 1.86);
+\node[font=\fontsize{4.9}{5.3}\selectfont\bfseries, text=black!88] at (7.54, 1.62) {3. Harvest CQEs};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!72] at (7.54, 1.28) {Coherent CQ / DMA};
+\node[font=\fontsize{4.4}{4.8}\selectfont\bfseries, text=cOursBatch!92!black] at (7.54, 0.96) {Release flag store};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!72] at (7.54, 0.68) {Publish bitmap / seq};
+
+% Synchronization arrows
+\draw[syncarr] (2.06, 3.34) -- (2.82, 3.34);
+\draw[syncarr] (5.88, 3.34) -- (6.64, 3.34);
+\draw[->, line width=0.55pt, densely dashed, draw=black!60] (7.54, 2.74) -- (7.54, 1.86);
+\draw[syncarr, draw=cOursBatch!90!black] (6.64, 1.15) -- (5.88, 1.15);
+\draw[syncarr, draw=cOursBatch!90!black] (2.82, 1.15) -- (2.06, 1.15);
+
+
+% =========================================================================================
+% (b) RIGHT PANEL: COMPACT REQUEST & COMPLETION FORMATS (x: 9.04 .. 18.00)
+% =========================================================================================
+\node[anchor=north, inner sep=0pt, font=\scriptsize\bfseries, text=black!90]
+    at (13.52, -0.08) {(b) Compact Formats vs.\ Raw NVMe Descriptors};
+\draw[draw=black!42, line width=0.45pt] (9.04, 0.06) rectangle (18.00, 4.66);
+
+% ---------------- Top Half: Request Format (GPU -> CPU) ----------------
+\node[anchor=west, font=\fontsize{5.2}{5.6}\selectfont\bfseries, text=black!86]
+    at (9.20, 4.36) {Sent Format (\texttt{GPU $\to$ CPU}): $8\times$ Smaller per Miss};
+
+% MFlashKV 64 B NVMe SQE bar
+\node[anchor=west, font=\fontsize{4.3}{4.7}\selectfont, text=black!76] at (9.16, 3.84) {GPU-Initiated (64\,B SQE):};
+\draw[oldbox] (11.68, 3.64) rectangle (17.84, 4.04);
+\foreach \x in {12.46, 13.18, 14.32, 15.46, 16.60} {
+    \draw[cFused!55!black, line width=0.32pt] (\x, 3.64) -- (\x, 4.04);
+}
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (12.07, 3.84) {Op/CID};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (12.82, 3.84) {NSID};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (13.75, 3.84) {PRP1 (8\,B)};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (14.89, 3.84) {PRP2 (8\,B)};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (16.03, 3.84) {SLBA (8\,B)};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (17.22, 3.84) {NLB/DW12--15};
+
+% Ours 8 B Block ID bar
+\node[anchor=west, font=\fontsize{4.6}{5.0}\selectfont\bfseries, text=cOurs!90!black] at (9.20, 3.18) {\sys{} (8\,B ID):};
+\draw[gpubox, fill=cOurs!16] (11.68, 2.98) rectangle (12.56, 3.38);
+\node[font=\fontsize{4.3}{4.6}\selectfont\bfseries, text=black!88] at (12.12, 3.18) {\texttt{block\_id}};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont\bfseries, text=cOurs!90!black]
+    at (12.72, 3.18) {14.4\,KiB vs.\ 115.3\,KiB @ 1,845 misses (0 GPU doorbells)};
+
+% Divider
+\draw[black!20, line width=0.35pt] (9.20, 2.66) -- (17.84, 2.66);
+
+% ---------------- Bottom Half: Completion Format (CPU -> GPU) ----------------
+\node[anchor=west, font=\fontsize{5.2}{5.6}\selectfont\bfseries, text=black!86]
+    at (9.20, 2.36) {Received Format (\texttt{CPU $\to$ GPU}): $128\times$ Smaller per Queue};
+
+% MFlashKV 32 KiB Raw CQEs bar
+\node[anchor=west, font=\fontsize{4.3}{4.7}\selectfont, text=black!76] at (9.16, 1.86) {GPU-Initiated (32\,KiB CQ):};
+\draw[oldbox] (11.68, 1.66) rectangle (17.84, 2.06);
+\foreach \x in {12.72, 13.76, 14.80, 15.76, 16.80} {
+    \draw[cFused!55!black, line width=0.32pt] (\x, 1.66) -- (\x, 2.06);
+}
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (12.20, 1.86) {CQE 0 (16\,B)};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (13.24, 1.86) {CQE 1 (16\,B)};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (14.28, 1.86) {CQE 2 (16\,B)};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (15.28, 1.86) {$\cdots$};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (16.28, 1.86) {CID / Phase};
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!84] at (17.32, 1.86) {CQE 2047};
+
+% Ours 256 B Bitmap + 8 B done_seq
+\node[anchor=west, font=\fontsize{4.6}{5.0}\selectfont\bfseries, text=cOursBatch!92!black] at (9.20, 1.18) {\sys{} (Stream):};
+\draw[cpubox, fill=cOursBatch!14] (11.68, 0.98) rectangle (13.56, 1.38);
+\node[font=\fontsize{4.3}{4.6}\selectfont\bfseries, text=black!88] at (12.62, 1.18) {256\,B \texttt{ready\_bitmap}};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont, text=black!76]
+    at (13.68, 1.18) {2,048 bits (1 bit/slot; 1-warp load)};
+
+\node[anchor=west, font=\fontsize{4.6}{5.0}\selectfont\bfseries, text=cOurs!90!black] at (9.20, 0.52) {\sys{} (Wave):};
+\draw[gpubox, fill=cOurs!16] (11.68, 0.32) rectangle (12.84, 0.72);
+\node[font=\fontsize{4.3}{4.6}\selectfont\bfseries, text=black!88] at (12.26, 0.52) {8\,B \texttt{done\_seq}};
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont, text=black!76]
+    at (12.96, 0.52) {Single 8\,B load when CQEs finish in compute};
+
+\end{tikzpicture}

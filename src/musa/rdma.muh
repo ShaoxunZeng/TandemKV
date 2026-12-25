@@ -1,0 +1,163 @@
+#pragma once
+#include "mflashkv/musa.hpp"
+#include <musa_runtime.h>
+
+namespace mflashkv::musa {
+namespace {
+inline constexpr unsigned kLanes = 32;
+inline constexpr unsigned kFusedWindow = 64;
+struct Shared {
+    uint32_t word;  // leader to lanes
+    uint32_t extra; // NVMe error seen in the parsed prefix
+    uint32_t start; // NIC block of the WQE being assembled
+    uint32_t last;  // NIC block of the first segment of the chain's last WQE
+    uint32_t count; // leader to lanes: Fused pages of this snapshot
+};
+__shared__ Shared sh;
+__device__ bool leader() {
+    return threadIdx.x == 0;
+}
+__device__ uint32_t be(uint32_t v) {
+    return __builtin_bswap32(v);
+}
+// One RDMA WQE of n <= kMaxSge payload segments at NIC block pi. All lanes
+// write segments; each segment carries its own address and key, so scattered
+// pages from mixed registrations share one WQE.
+__device__ void put(DeviceLink& d, uint32_t pi, bool write, uint64_t remote, uint32_t rkey, uint8_t flags,
+                    uint32_t n, uint32_t bytes, const IoRequest* req) {
+    const uint32_t ds = 2 + n, mask = d.nic.sq_size - 1;
+    for (uint32_t s = threadIdx.x; s < ds; s += kLanes) {
+        auto* w = d.nic.sq + 16 * ((pi + s / 4) & mask) + 4 * (s % 4);
+        if (s == 0) {
+            w[0] = be(((pi & 0xffff) << 8) | (write ? 0x08 : 0x10));
+            w[1] = be((d.nic.qpn << 8) | ds);
+            w[2] = uint32_t(flags) << 24; // fm_ce_se is byte 11
+            w[3] = 0;
+        } else if (s == 1) {
+            w[0] = be(remote >> 32);
+            w[1] = be(remote);
+            w[2] = be(rkey);
+            w[3] = 0;
+        } else {
+            const auto& r = req[s - 2];
+            w[0] = be(bytes);
+            w[1] = be(r.lkey);
+            w[2] = be(reinterpret_cast<uintptr_t>(r.address) >> 32);
+            w[3] = be(reinterpret_cast<uintptr_t>(r.address));
+        }
+    }
+}
+// All lanes. Reserves real 64-byte blocks across the NIC ring, pads the ring
+// end with NOP blocks so a WQE never straddles it, and tracks blocks that a
+// completion has not yet reclaimed.
+__device__ bool enqueue(DeviceLink& d, bool write, uint64_t remote, uint32_t rkey, uint8_t flags, uint32_t n,
+                        uint32_t bytes, const IoRequest* req) {
+    const uint32_t blocks = (2 + n + 3) / 4;
+    if (leader()) {
+        auto& q = d.nic;
+        const uint32_t used = q.producer & (q.sq_size - 1);
+        const uint32_t pad = used + blocks > q.sq_size ? q.sq_size - used : 0;
+        bool ok = q.pending + pad + blocks < q.sq_size;
+        if (ok) {
+            // The flags are cleared as well: a ring-end block that earlier held a signaled WQE would
+            // make the NIC complete the NOP, and that completion displaces the one the chain waits for.
+            for (uint32_t b = 0; b < pad; ++b) {
+                auto* w = q.sq + 16 * ((q.producer + b) & (q.sq_size - 1));
+                w[0] = be(((q.producer + b) & 0xffff) << 8);
+                w[1] = be((q.qpn << 8) | 1);
+                w[2] = 0;
+                w[3] = 0;
+            }
+            sh.start = q.producer + pad;
+            sh.last = sh.start;
+            q.producer = sh.start + blocks;
+            q.pending += pad + blocks;
+            ++d.statistics.rdma_ops;
+        }
+        sh.word = ok;
+    }
+    __syncthreads();
+    if (!sh.word) {
+        if (leader())
+            printf("mflashkv: NIC send ring full pending=%u need=%u size=%u\n", d.nic.pending, blocks, d.nic.sq_size);
+        return false;
+    }
+    put(d, sh.start, write, remote, rkey, flags, n, bytes, req);
+    __threadfence_system(); // every lane publishes its own WQE stores
+    __syncthreads();
+    return true;
+}
+__device__ bool enqueue_one(DeviceLink& d, bool write, mflashkv_region r, uint32_t off, void* local, uint32_t key,
+                           uint32_t bytes, uint8_t flags) {
+    IoRequest one{0, static_cast<uint8_t*>(local), key};
+    return enqueue(d, write, r.addr + off, r.rkey, flags, 1, bytes, &one);
+}
+// Leader only, after a chain was assembled. The local NIC doorbell posts the
+// chain. With signal, the chain's last WQE requests the completion that
+// retires every block posted since the previous one.
+__device__ void ring(DeviceLink& d, bool signal) {
+    auto& q = d.nic;
+    if (signal) {
+        q.sq[16 * (sh.last & (q.sq_size - 1)) + 2] |= 0x08000000u;
+        q.signal = sh.last; // the completion names the signaled WQE's first block
+    }
+    __threadfence_system();
+    *q.send_db = be(q.producer & 0xffff);
+    __threadfence_system();
+    // The NIC takes the first block of the chain's last WQE, even when it spans two blocks.
+    auto* w = q.sq + 16 * (sh.last & (q.sq_size - 1));
+    uint64_t value = uint64_t(w[0]) | (uint64_t(w[1]) << 32);
+    auto* db = q.uar + q.bf_offset;
+#if __MUSA_ARCH__ == 310
+    asm volatile("LSU.ATOM_64.XCHG %0, %1, slc=byp;" ::"R"(db), "R"(value) : "memory");
+#else
+    *db = value;
+#endif
+    q.bf_offset ^= q.bf_stride;
+    __threadfence_system();
+}
+// All lanes. Only the last WQE of a chain signals success. An earlier error
+// CQE must never retire the rest of the window.
+__device__ bool wait(DeviceLink& d) {
+    if (leader()) {
+        auto& q = d.nic;
+        auto* c = q.cq + 64 * (q.consumer & (q.cq_size - 1));
+        bool ok = false;
+        for (;;) {
+            uint8_t tag = c[63];
+            if (!d.polls)
+                break;
+            --d.polls;
+            if ((tag >> 4) == 15 || (tag & 1) != bool(q.consumer & q.cq_size))
+                continue;
+            __threadfence_system();
+            if ((tag >> 4) != 0 || ((uint32_t(c[60]) << 8) | c[61]) != uint16_t(q.signal)) {
+                printf("mflashkv: RNIC CQ error pi=%u ci=%u op=%x counter=%u signal=%u pending=%u size=%u start=%u\n",
+                       q.producer, q.consumer, tag, (unsigned(c[60]) << 8) | c[61], q.signal, q.pending, q.sq_size,
+                       sh.start);
+                break;
+            }
+            *q.cq_db = be(++q.consumer & 0xffffff);
+            __threadfence_system();
+            q.pending = 0; // one completion retires exactly the blocks posted before it
+            ok = true;
+            break;
+        }
+        sh.word = ok;
+    }
+    __syncthreads();
+    return sh.word;
+}
+__device__ bool flush(DeviceLink& d) {
+    if (leader())
+        ring(d, true);
+    return wait(d);
+}
+__device__ void fail(DeviceLink& d) {
+    if (leader() && !d.state.fault) {
+        d.state.fault = 1;
+        ++d.statistics.failures;
+    }
+}
+} // namespace
+} // namespace mflashkv::musa

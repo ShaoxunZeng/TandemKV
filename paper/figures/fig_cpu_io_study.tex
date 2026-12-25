@@ -1,0 +1,247 @@
+% Section 3 Figure 2: 2x3 Characterization of 1-Core User-Space CPU I/O vs. MFlashKV Default GPU-Initiated I/O
+% Native 1:1 width (~16.6 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}
+
+% =========================================================================================
+% ROW 1: LOCAL PCIe NVMe SSDs (a, b, c)
+% =========================================================================================
+
+% (a) Local 4 KiB Random-Read Median Latency (P50)
+\begin{axis}[
+    name=cpuA,
+    scale only axis,
+    width=3.95cm,
+    height=2.82cm,
+    xmode=log,
+    ymode=log,
+    log basis x=2,
+    log basis y=10,
+    xmin=0.75, xmax=9500,
+    ymin=48, ymax=7200,
+    xlabel={Batch Size (4\,KiB Blocks)},
+    ylabel={Local P50 ($\mu$s)},
+    xlabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-3pt},
+    xtick={1, 16, 256, 2048, 7680},
+    xticklabels={1, 16, 256, 2K, 7.7K},
+    ytick={60, 200, 1000, 4000},
+    yticklabels={60, 200, 1K, 4K},
+    ticklabel style={font=\fontsize{8.0}{8.8}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28},
+    legend to name=cpuSharedLegend,
+    legend style={legend columns=3, font=\fontsize{8.5}{9.3}\selectfont, draw=gray!45, fill=white, inner xsep=5pt, inner ysep=2pt, column sep=8pt}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.45pt] coordinates {
+    (1,78.43) (4,79.36) (16,100.21) (64,159.14) (150,228.08) (512,447.87) (1024,667.39) (2048,1142.58) (4300,2167.73) (7680,3711.42)
+};
+\addplot[color=cOurs, dashed, line width=1.35pt, mark=*, mark size=1.5pt, mark options={solid}] coordinates {
+    (1,73.43) (4,74.75) (16,85.25) (64,154.85) (150,225.58) (512,438.73) (1024,663.46) (2048,1121.75) (4300,2131.30) (7680,3651.74)
+};
+\addlegendimage{densely dashed, black!65, line width=0.9pt}
+\legend{GPU-Initiated I/O (MFlashKV), User-Space CPU I/O (1 Core), Rated Hardware Max}
+\node[font=\fontsize{7.5}{8.2}\selectfont\bfseries, text=cOurs!92!black, fill=white, fill opacity=0.92, inner sep=1pt, anchor=north west]
+    at (axis cs:1.05,5800) {QD=1: 73.4 vs.\ 78.4\,$\mu$s};
+\end{axis}
+
+% (b) Local 4 KiB Random-Read Tail Latency (P99)
+\begin{axis}[
+    name=cpuB,
+    at={($(cpuA.east)+(1.62cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=3.95cm,
+    height=2.82cm,
+    xmode=log,
+    ymode=log,
+    log basis x=2,
+    log basis y=10,
+    xmin=0.75, xmax=9500,
+    ymin=48, ymax=7200,
+    xlabel={Batch Size (4\,KiB Blocks)},
+    ylabel={Local P99 ($\mu$s)},
+    xlabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-3pt},
+    xtick={1, 16, 256, 2048, 7680},
+    xticklabels={1, 16, 256, 2K, 7.7K},
+    ytick={60, 200, 1000, 4000},
+    yticklabels={60, 200, 1K, 4K},
+    ticklabel style={font=\fontsize{8.0}{8.8}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.45pt] coordinates {
+    (1,133.79) (4,135.64) (16,169.18) (64,262.32) (150,319.09) (512,552.94) (1024,883.50) (2048,1382.56) (4300,2349.83) (7680,3911.35)
+};
+\addplot[color=cOurs, dashed, line width=1.35pt, mark=*, mark size=1.5pt, mark options={solid}] coordinates {
+    (1,129.72) (4,118.68) (16,137.81) (64,230.18) (150,309.62) (512,546.11) (1024,902.70) (2048,1301.89) (4300,2354.52) (7680,3819.43)
+};
+\node[font=\fontsize{7.4}{8.0}\selectfont\bfseries, text=cOurs!92!black, fill=white, fill opacity=0.92, inner sep=1pt, anchor=north west]
+    at (axis cs:1.05,5800) {7.7K: 3.82 vs.\ 3.91\,ms};
+\end{axis}
+
+% (c) Local Multi-SSD Bandwidth Scaling on 1 CPU Core
+\begin{axis}[
+    name=cpuC,
+    at={($(cpuB.east)+(1.62cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=3.95cm,
+    height=2.82cm,
+    ybar,
+    bar width=11.0pt,
+    xmin=-0.62, xmax=1.62,
+    ymin=0, ymax=12.4,
+    xlabel={Local PCIe NVMe SSDs},
+    ylabel={Peak BW (GB/s)},
+    xlabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-3pt},
+    xtick={0, 1},
+    xticklabels={1 SSD, 2 SSDs},
+    ticklabel style={font=\fontsize{8.0}{8.8}\selectfont},
+    ytick={0, 2, 4, 6, 8, 10},
+    ymajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[ybar, fill=cOrig!85, draw=cOrig!95!black] coordinates {(0,4.265) (1,8.476)};
+\addplot[ybar, fill=cOurs!90, draw=cOurs!95!black] coordinates {(0,4.340) (1,8.614)};
+\draw[densely dashed, black!65, line width=0.85pt] (axis cs:-0.46,4.5) -- (axis cs:0.46,4.5);
+\node[font=\fontsize{7.4}{8.0}\selectfont\bfseries, text=black!75, anchor=south] at (axis cs:0,4.62) {Max 4.5};
+\draw[densely dashed, black!65, line width=0.85pt] (axis cs:0.54,9.0) -- (axis cs:1.46,9.0);
+\node[font=\fontsize{7.4}{8.0}\selectfont\bfseries, text=black!75, anchor=south] at (axis cs:1,9.12) {Max 9.0};
+\node[font=\fontsize{7.5}{8.2}\selectfont\bfseries, text=cOurs!92!black, fill=white, fill opacity=0.92, inner sep=1pt, anchor=north west]
+    at (axis cs:-0.54,11.9) {8.61\,GB/s (95.7\%)};
+\end{axis}
+
+% Row 1 Subcaptions
+\coordinate (cpuTopSubY) at ($(cpuB.south)-(0,1.02cm)$);
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (cpuA.south |- cpuTopSubY) {(a) Local Latency (P50)};
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (cpuB.south |- cpuTopSubY) {(b) Local Latency (P99)};
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (cpuC.south |- cpuTopSubY) {(c) Local Peak Bandwidth};
+
+
+% =========================================================================================
+% ROW 2: REMOTE DISAGGREGATED 200 GbE RoCEv2 REAL DUAL-SSD POOL (d, e, f)
+% =========================================================================================
+
+% (d) Remote RoCEv2 4 KiB Random-Read Median Latency (P50)
+\begin{axis}[
+    name=cpuD,
+    at={($(cpuA.south)-(0,1.72cm)$)},
+    anchor=north,
+    scale only axis,
+    width=3.95cm,
+    height=2.82cm,
+    xmode=log,
+    ymode=log,
+    log basis x=2,
+    log basis y=10,
+    xmin=48, xmax=9500,
+    ymin=145, ymax=9200,
+    xlabel={Batch Size (4\,KiB Blocks)},
+    ylabel={Remote P50 ($\mu$s)},
+    xlabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-3pt},
+    xtick={64, 256, 1845, 7680},
+    xticklabels={64, 256, 1.8K, 7.7K},
+    ytick={200, 600, 1500, 4000},
+    yticklabels={200, 600, 1.5K, 4K},
+    ticklabel style={font=\fontsize{8.0}{8.8}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.45pt] coordinates {
+    (64,215.74) (256,373.17) (512,605.33) (1550,1323.39) (1845,1549.02) (3000,1894.13) (4300,2612.67) (7680,4269.81)
+};
+\addplot[color=cOurs, dashed, line width=1.35pt, mark=*, mark size=1.5pt, mark options={solid}] coordinates {
+    (64,205.32) (256,346.89) (512,492.04) (1550,962.60) (1845,1095.91) (3000,1634.93) (4300,2210.16) (7680,3764.41)
+};
+\node[font=\fontsize{7.5}{8.2}\selectfont\bfseries, text=cOurs!92!black, fill=white, fill opacity=0.92, inner sep=1pt, anchor=north west]
+    at (axis cs:54,7600) {Up to 1.41$\times$ lower P50};
+\end{axis}
+
+% (e) Remote RoCEv2 4 KiB Random-Read Tail Latency (P99)
+\begin{axis}[
+    name=cpuE,
+    at={($(cpuD.east)+(1.62cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=3.95cm,
+    height=2.82cm,
+    xmode=log,
+    ymode=log,
+    log basis x=2,
+    log basis y=10,
+    xmin=48, xmax=9500,
+    ymin=145, ymax=9200,
+    xlabel={Batch Size (4\,KiB Blocks)},
+    ylabel={Remote P99 ($\mu$s)},
+    xlabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-3pt},
+    xtick={64, 256, 1845, 7680},
+    xticklabels={64, 256, 1.8K, 7.7K},
+    ytick={200, 600, 1500, 4000},
+    yticklabels={200, 600, 1.5K, 4K},
+    ticklabel style={font=\fontsize{8.0}{8.8}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.45pt] coordinates {
+    (64,299.08) (256,541.88) (512,677.98) (1550,1487.04) (1845,1676.78) (3000,3646.41) (4300,4120.88) (7680,5218.89)
+};
+\addplot[color=cOurs, dashed, line width=1.35pt, mark=*, mark size=1.5pt, mark options={solid}] coordinates {
+    (64,272.78) (256,428.82) (512,626.40) (1550,1093.74) (1845,1252.03) (3000,1743.80) (4300,2380.83) (7680,3985.03)
+};
+\node[font=\fontsize{7.5}{8.2}\selectfont\bfseries, text=cOurs!92!black, fill=white, fill opacity=0.92, inner sep=1pt, anchor=north west]
+    at (axis cs:54,7600) {Up to 2.09$\times$ lower P99};
+\end{axis}
+
+% (f) Remote RoCEv2 Read Bandwidth Across Payloads
+\begin{axis}[
+    name=cpuF,
+    at={($(cpuE.east)+(1.62cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=3.95cm,
+    height=2.82cm,
+    xmin=-0.35, xmax=7.35,
+    ymin=0, ymax=12.4,
+    xlabel={Read Payload (RoCEv2)},
+    ylabel={Remote BW (GB/s)},
+    xlabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=1pt},
+    ylabel style={font=\fontsize{8.8}{9.6}\selectfont, yshift=-3pt},
+    xtick={0, 2, 4, 7},
+    xticklabels={256K, 2M, 7.2M, 30M},
+    ytick={0, 2, 4, 6, 8, 10},
+    ticklabel style={font=\fontsize{8.0}{8.8}\selectfont},
+    ymajorgrids=true,
+    xmajorgrids=true,
+    grid style={dashed, gray!28}
+]
+\addplot[color=cOrig, line width=1.15pt, mark=square*, mark size=1.45pt] coordinates {
+    (0,1.215) (1,2.810) (2,3.464) (3,4.797) (4,4.879) (5,6.487) (6,6.741) (7,7.367)
+};
+\addplot[color=cOurs, dashed, line width=1.35pt, mark=*, mark size=1.5pt, mark options={solid}] coordinates {
+    (0,1.277) (1,3.023) (2,4.262) (3,6.595) (4,6.896) (5,7.516) (6,7.969) (7,8.357)
+};
+\draw[densely dashed, black!65, line width=0.85pt] (axis cs:-0.35,9.0) -- (axis cs:7.35,9.0);
+\node[font=\fontsize{7.4}{8.0}\selectfont\bfseries, text=black!75, fill=white, fill opacity=0.92, inner sep=1pt, anchor=south west]
+    at (axis cs:-0.25,9.25) {Dual-SSD Max: 9.0\,GB/s};
+\node[font=\fontsize{7.5}{8.2}\selectfont\bfseries, text=cOurs!92!black, fill=white, fill opacity=0.92, inner sep=1pt, anchor=south east]
+    at (axis cs:7.20,0.45) {8.36 vs.\ 7.37\,GB/s};
+\end{axis}
+
+% Row 2 Subcaptions
+\coordinate (cpuBotSubY) at ($(cpuE.south)-(0,1.02cm)$);
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (cpuD.south |- cpuBotSubY) {(d) Remote Latency (P50)};
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (cpuE.south |- cpuBotSubY) {(e) Remote Latency (P99)};
+\node[anchor=north, font=\fontsize{9.2}{10.0}\selectfont\bfseries] at (cpuF.south |- cpuBotSubY) {(f) Remote Read Bandwidth};
+
+% Shared centered top legend bar
+\node[anchor=south] at ($(cpuB.north)+(0,0.22cm)$) {\pgfplotslegendfromname{cpuSharedLegend}};
+
+\end{tikzpicture}

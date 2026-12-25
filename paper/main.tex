@@ -1,0 +1,434 @@
+\documentclass[11pt, logo, onecolumn, copyright]{wechatai}
+
+\usepackage{multirow}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing,positioning,shapes.geometric}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue]{hyperref}
+\usepackage[capitalize,noabbrev]{cleveref}
+\emergencystretch=1.5em
+\widowpenalty=10000
+\clubpenalty=10000
+\displaywidowpenalty=10000
+\makeatletter
+\@clubpenalty=10000
+\g@addto@macro\@floatboxreset{\setlength{\parskip}{0pt}}
+\makeatother
+\captionsetup{skip=5pt}
+\titlespacing*{\section}{0pc}{2.1ex plus 3pt minus 2pt}{3pt}
+\titlespacing*{\subsection}{0pc}{1.7ex plus 2.5pt minus 1.5pt}{2pt}
+\titlespacing*{\subsubsection}{0pc}{1.4ex plus 2pt minus 1pt}{1.5pt}
+\setlength{\parskip}{0.44\baselineskip plus 2pt minus 1pt}
+\setlength{\bibsep}{1.6pt plus 0.5pt minus 0.5pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{10pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.85}
+\renewcommand{\bottomfraction}{0.70}
+\renewcommand{\textfraction}{0.10}
+\renewcommand{\floatpagefraction}{0.80}
+
+% Publication color palette (colorblind-safe, high contrast in print and screen)
+\definecolor{cOurs}{HTML}{008B74}
+\definecolor{cOursBatch}{HTML}{005F73}
+\definecolor{cOrig}{HTML}{3B6FB6}
+\definecolor{cFused}{HTML}{D95F02}
+\definecolor{cSync}{HTML}{7A7A7A}
+\definecolor{cPlan}{HTML}{6A51A3}
+\definecolor{cIssue}{HTML}{E6AB02}
+\definecolor{cFinish}{HTML}{3B6FB6}
+
+\newcommand{\sys}{\textsc{TandemKV}}
+
+\newtheorem{proposition}{Proposition}
+
+\title{Rethinking GPU-Initiated I/O for Low-Latency Sparse KV-Cache Offloading}
+
+\author{Shaoxun~Zeng}
+\author{Yang~Yu}
+\author{Chengxiang~Qi}
+\author{Xinyu~Gao}
+\author{Shaohong~Fu}
+\affil{WeChat AI, Tencent}
+
+\begin{abstract}
+As large language models scale and agentic workloads accumulate long contexts, key--value (KV) caches outgrow GPU HBM, making KV offloading to local and disaggregated NVMe SSDs essential. Recent GPU-initiated offloading systems (e.g., MFlashKV) move the entire KV loading stack---including storage drivers and LRU eviction---onto GPU SMs to avoid slow kernel-space CPU I/O. We show that this all-GPU design mismatches hardware strengths and hurts critical-path latency: user-space CPU I/O stacks already bypass the OS kernel, whereas running control-heavy drivers, cache eviction, and cross-PCIe completion polling on GPU warps leaves substantial overhead exposed on the inference critical path.
+
+We present \sys{}, a cooperative KV-cache read runtime that decouples control-plane storage I/O and eviction maintenance onto the CPU while keeping parallel HBM block-table lookups and bulk data movement on the GPU. Specifically, \sys{} \textbf{(a)}~returns NVMe/RDMA drivers to a user-space CPU poller behind a compact GPU--CPU communication queue, eliminating in-GPU driver complexity and shrinking GPU submission and polling cost; \textbf{(b)}~offloads eviction maintenance asynchronously to the CPU over an HBM block address table, accelerating GPU block-table lookups while supporting richer host policies such as SGLang \texttt{RadixTree}; and \textbf{(c)}~turns the CPU into an \emph{active SSD proxy} that harvests CQEs in local host DRAM during GPU compute, streams contiguous remote staging buffers via bulk RDMA into local host DRAM (avoiding fragmented 4\,KiB BAR1 scatter), and pipelines arrived pages into HBM via asynchronous GPU copy engines. On Hopper H20 GPUs over physical enterprise NVMe SSDs, \sys{} reduces end-to-end per-layer latency by up to $9.8\%$ locally and $21.5$--$33.8\%$ over disaggregated RoCEv2 SSDs, cutting compute-covered exposed KV-read overhead to $2.4$--$3.4\,\mu$s/layer ($17$--$68\times$ lower locally and $125$--$297\times$ lower over RoCEv2). On public Mooncake/Kimi and Qwen-Bailian traces, \texttt{RadixTree} integration further cuts physical SSD misses by $21.4$--$26.2\%$ and lowers mean exposed latency by $13.1$--$19.9\times$, while saturating multi-SSD bandwidth on a single CPU core.
+\end{abstract}
+
+\begin{document}
+
+\maketitle
+\setlength{\parindent}{0pt}
+
+\section{Introduction}
+\label{sec:intro}
+
+As frontier large language models (LLMs) scale in model capacity and multi-turn agentic workloads accumulate hundred-thousand- to million-token contexts~\citep{jimenez2024swebench,hsieh2024ruler,liu2025deepseekv32,deepseek2026v4}, key--value (KV) caches rapidly outgrow GPU HBM and economical host DRAM. Consequently, offloading KV caches to \emph{both local PCIe NVMe SSDs and remote disaggregated NVMe SSD pools}---paired with lookahead prefetching behind preceding layer computation---has become a standard serving choice~\citep{xu2026mflashkv,xie2025hicache,liu2025lmcache,xie2026hisparse,liu2026echo,he2026janus,zheng2026solidattention} where SSD-to-HBM fetch performance directly governs decoding latency.
+
+Traditionally, storage device drivers and cache eviction policies reside on the host CPU~\citep{yang2017spdk,kwon2023vllm,zheng2024sglang,xie2025hicache,liu2025lmcache,qin2025mooncake}. Recently, however, motivated by observations in recent work~\citep{qureshi2023bam,li2025gofs,yang2025agile,tian2026gnof} that OS-kernel I/O consumes dozens of CPU cores at scale, GPU-initiated storage architectures---exemplified in LLM serving by state-of-the-art KV offloading systems such as MFlashKV~\citep{xu2026mflashkv}---move the \emph{entire} KV loading stack from the CPU into GPU CUDA kernels, embedding NVMe Submission/Completion Queue (SQ/CQ), PCIe doorbell, and RDMA drivers alongside exact-LRU cache management directly onto GPU streaming multiprocessors (SMs).
+
+Unfortunately, even under lookahead prefetching schedules that overlap SSD I/O with LLM computation~\citep{xu2026mflashkv,liu2026echo}, pushing the entire KV loading stack onto GPU SMs still leaves substantial latency exposed on the \emph{inference critical path} (i.e., unhidden overhead beyond model computation that directly delays the next layer's execution). Although physical NVMe SSD read latency itself can be hidden behind preceding layer compute, non-I/O operations around the read---such as harvesting I/O completions and staging-buffer copies into HBM---still remain exposed on the critical path, for three reasons:
+
+First, \emph{storage and RDMA protocol drivers are control-heavy tasks poorly suited to GPU SMs}. Formatting 64-byte NVMe SQEs or RDMA WQEs, enforcing ordering fences, ringing hardware doorbells, and parsing 16-byte CQEs require branch- and serialization-heavy state machines that CPUs execute far more naturally than SIMT GPU warps. Profiling MFlashKV~\citep{xu2026mflashkv} on a standard decode layer ($19{,}200$ queried blocks, $\sim$1,845 misses $= 7.21\,$MiB, \cref{sec:background}) shows that GPU-initiated submission takes $16.1$--$18.5\,\mu$s/layer (rising above $63\,\mu$s at large batches), most of which is spent assembling 64-byte commands on GPU SMs. On completion---even after all flash reads have landed---pulling and parsing CQEs on GPU warps costs another $28.4\,\mu$s/layer locally and $114\,\mu$s over RoCEv2.
+
+Second, \emph{in-kernel GPU cache maintenance slows cache planning}. In all-GPU offloading stacks~\citep{xu2026mflashkv}, a GPU-side \emph{cache planner} maintains both the HBM block address table and exact-LRU recency lists inside every layer's lookup kernel. While parallel block-table lookups suit GPU memory bandwidth, running LRU list updates and compaction on GPU SMs takes $21.3$--$22.0\,\mu$s/layer (up to $44.5\,\mu$s at $\mathrm{BS}=512$) before I/O can start---over $3\times$ slower than a direct HBM block-table lookup paired with asynchronous CPU-side eviction maintenance---while making it hard to support existing host-side cache data structures such as shared-prefix \texttt{RadixTree} caching~\citep{zheng2024sglang,kwon2023vllm}.
+
+Third, \emph{deferred CQE harvesting and staging-buffer copies remain directly exposed on the critical path}. To avoid pinning large HBM staging buffers (\cref{sec:background}), both the I/O queues (\texttt{SQ}/\texttt{CQ}) and KV staging buffers reside in host DRAM---locally across PCIe, or on the remote storage node across the network. Even when MFlashKV~\citep{xu2026mflashkv} overlaps completion polling and staging copies with layer $\ell-1$'s trailing MoE \texttt{all-to-all} (\texttt{a2a}) gap ($\approx 100\,\mu$s), the gap cannot absorb them: on the same $7.21\,$MiB decode layer over real SSDs, \texttt{Finish} takes $186.8\,\mu$s locally and $415.1$--$528.7\,\mu$s over RoCEv2, still exposing $87.9\,\mu$s/layer locally (up to $187.2\,\mu$s under bursts) and $317.3$--$430.6\,\mu$s/layer remotely.
+
+However, the observation in prior work that CPU-driven I/O is slow and core-hungry is based on \emph{OS kernel-space} I/O, where overhead comes from syscalls, locks, and interrupts rather than the CPU itself. In practice, \emph{user-space} CPU I/O bypasses the OS kernel and is fast---a single CPU core already saturates modern NVMe SSDs and matches or outperforms GPU-initiated I/O (\cref{sec:cpu_io}). Yet moving storage control and eviction maintenance back to the CPU is non-trivial (\cref{sec:challenges}): GPU kernels and host threads must synchronize I/O handoffs across PCIe inside a single CUDA Graph at low latency, while asynchronous CPU-side eviction maintenance must stay consistent with live GPU block-table lookups.
+
+We present \sys{}, a cooperative KV-cache read runtime that decouples control-plane storage I/O and eviction maintenance onto the CPU while keeping parallel data-path execution on the GPU:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=2pt]
+    \item \textbf{User-Space CPU NVMe Driver and Lightweight GPU--CPU Queue (\cref{sec:design_io}):} We return storage and RDMA drivers to a user-space CPU poller (SPDK-style NVMe polling~\citep{yang2017spdk} and \texttt{libibverbs}), bypassing the OS kernel to saturate multi-SSD bandwidth on a single core (\cref{sec:cpu_io}) while removing in-GPU driver complexity. GPU kernels interact only with a compact GPU--CPU communication queue in shared virtual memory (UVA), cutting GPU submission nearly in half ($8.8$--$9.2$ vs.\ $16.1$--$18.5\,\mu$s) and eliminating in-GPU CQE parsing ($<1\,\mu$s completion check), while 64-byte SQE/WQE assembly and CQE polling overlap with GPU compute on the CPU.
+    \item \textbf{Asynchronous CPU-Side Eviction Maintenance with HBM Block Address Table (\cref{sec:design_lru}):} We move eviction maintenance asynchronously to a background CPU core via a zero-SM Copy-Engine access-log transfer---preserving exact-LRU semantics while supporting host structures such as \texttt{RadixTree} prefix caching~\citep{zheng2024sglang,kwon2023vllm}. Meanwhile, the HBM block address table stays on the GPU: a lightweight kernel performs only parallel block-table lookups and epoch-guarded lazy victim pops ($5.9$--$17.0\,\mu$s; $10.2$--$10.7\,\mu$s even on a $256\,$MiB out-of-L2 table), while guaranteeing that newly claimed miss slots stay \emph{disjoint} from active compute slots.
+    \item \textbf{CPU as an Active SSD Proxy Hiding CQE Harvesting and Destination Copies (\cref{sec:design_tma}):} Keeping I/O control on the CPU turns it into an \emph{active SSD proxy} during GPU compute~\citep{chen2026copilotio}. For both local and remote SSDs, queues and staging buffers live in local host DRAM, where the CPU poller harvests CQEs locally and notifies the GPU without cross-PCIe polling. For remote SSDs, because target SSDs already DMA missed pages sequentially into a contiguous remote staging buffer, pulling into contiguous local host DRAM exploits this contiguity via bulk 1-SGE 256\,KiB \texttt{RDMA\_READ}s (avoiding all-GPU 4\,KiB BAR1 scatter and DOCA/peermem) and finishes KV transfers before trailing \texttt{all-to-all} begins. As pages land, the CPU triggers asynchronous GPU copy engines (zero-SM Copy Engine or Hopper TMA) to scatter blocks into HBM behind compute, cutting post-compute synchronization to $\sim$1\,$\mu$s ($2.4$--$3.4\,\mu$s total exposed).
+\end{itemize}
+
+Evaluated on Hopper H20 GPUs over physical enterprise NVMe SSDs in both local PCIe and disaggregated 200\,GbE RoCEv2 pools (\cref{sec:eval})---spanning $\mathrm{BS}=1$--$512$, contexts up to $128\mathrm{K}$, $256\,$MiB block tables, and multi-GPU runs under $80\%$ host CPU load---\sys{} cuts end-to-end per-layer latency by up to $9.8\%$ locally and $21.5$--$33.8\%$ over RoCEv2, reducing compute-covered exposed overhead to $2.4$--$3.4\,\mu$s/layer ($17$--$68\times$ lower locally and $125$--$297\times$ lower remotely) on a single polling core. Furthermore, \sys{} matches exact GPU-LRU hit rates within $\le 0.02\%$, and plugging in SGLang \texttt{RadixTree} on public Mooncake/Kimi~\citep{qin2025mooncake} and Qwen-Bailian~\citep{wang2025kvcache} traces lifts shared-prefix hit rates by $3$--$4\%$ ($21.4$--$26.2\%$ fewer SSD misses and $13.1$--$19.9\times$ lower mean per-layer $T_{\mathrm{exposed}}$).
+
+\section{Characterizing GPU-Initiated KV Offloading}
+\label{sec:background}
+
+In long-context LLM serving, cold 4\,KiB KV-cache blocks are offloaded from GPU HBM to NVMe SSDs under two deployment modes: \emph{local PCIe NVMe SSDs} attached to the serving node and \emph{remote disaggregated NVMe SSD pools} accessed over RDMA (e.g., RoCEv2). Modern block-sparse serving engines (e.g., MFlashKV~\citep{xu2026mflashkv,lai2026minimax,liu2026echo}) use lookahead prefetching to hide SSD read latency behind preceding layer computation (\cref{fig:mflashkv_breakdown}(b)). At first glance, this overlap appears sufficient to hide KV offloading completely; \textbf{however, we find that even when physical SSD read latency itself is hidden behind model computation, non-I/O stages around the read still incur substantial overhead: GPU cache maintenance and I/O submission leave significant room for optimization, while CQE harvesting and staging-buffer copies remain directly exposed on the critical path.} To quantify the resulting delay before layer $\ell$'s Attention can start, we measure \emph{exposed critical-path latency} ($T_{\mathrm{exposed}} = T_{\mathrm{step}}^{\mathrm{total}} - T_{\ell-1}^{\mathrm{layer}}$): all extra wall-clock time added to layer $\ell-1$ beyond normal model execution. Because $T_{\mathrm{exposed}}$ adds directly to per-layer decode latency, minimizing $T_{\mathrm{exposed}}$ is our primary goal.
+
+\begin{figure}[t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig0_mflashkv_breakdown.tex}}
+    \par
+    \caption{\textbf{Architecture and multi-stream schedule of GPU-initiated KV offloading.} \textbf{(a)} All-GPU stack running cache planning and I/O drivers on GPU SMs. \textbf{(b)} Multi-stream lookahead schedule of MFlashKV (\texttt{Pipelined})~\citep{xu2026mflashkv} (gray: simulated layer execution~\citep{xu2026mflashkv}; colored/hatched: measured on Hopper H20), where CQE harvesting and staging-buffer copies still overrun \texttt{all-to-all} on the critical path.}
+    \label{fig:mflashkv_breakdown}
+    \vspace{-6pt}
+\end{figure}
+
+\paragraph{Analysis of On-GPU KV-Cache Read Scheduling.}
+\cref{fig:mflashkv_breakdown}(a) illustrates a typical GPU-initiated KV offloading architecture, and \cref{fig:mflashkv_breakdown}(b) profiles its three-stream lookahead schedule (\texttt{Main} compute stream, \texttt{Selection} stream, and \texttt{KV fetch} stream) on a representative state-of-the-art system, MFlashKV~\citep{xu2026mflashkv} ($19{,}200$ queried blocks, $\sim$1,845 misses $= 7.21\,$MiB). Because MFlashKV open-sources its GPU I/O and cache kernels while its target model is not publicly released (\cref{sec:eval_setup}), we simulate per-layer model and indexer execution ($T_{\ell-1}^{\mathrm{layer}} = 1{,}500\,\mu$s, gray blocks) from its published measurements~\citep{xu2026mflashkv} and measure MoE \texttt{all-to-all} ($100\,\mu$s, hatched) and all five KV offloading stages (colored) directly on Hopper H20 across local PCIe and remote RoCEv2 SSDs:
+\begin{enumerate}[leftmargin=1.6em,itemsep=2pt,topsep=2pt]
+    \item \textbf{Step 1 --- GPU Cache Maintenance (\texttt{Plan}, $21.3\,\mu$s Local / $22.0\,\mu$s Remote, Overlapped on \texttt{Selection}):} This step resolves which queried KV blocks already reside in HBM, updates cache recency order, and assigns cold victim HBM slots for misses. An all-GPU cache planner (e.g., \texttt{PureLRU}) runs on \emph{GPU SMs} on the \texttt{Selection} stream alongside layer $\ell-2$'s MoE block, querying an HBM \texttt{int2 directory[]}, detaching hits from 256-slot recency lists, claiming cold victim slots, and compacting fragmented lists across CTAs. Because Step~2 cannot issue SSD reads until victim slots are bound, this $21.3$--$22.0\,\mu$s planning cost (rising to $44.5\,\mu$s at $\mathrm{BS}=512$) consumes selection-window slack behind $T_{\ell-2}^{\mathrm{MoE}}$ while tightly coupling cache eviction policies to GPU kernels.
+    \item \textbf{Step 2 --- GPU-Initiated I/O Submission (\texttt{Issue}, $16.1\,\mu$s Local / $18.5\,\mu$s Remote, Overlapped with Layer $\ell-1$ Start):} This step translates missed block IDs into hardware read commands and rings storage doorbells to start flash DMA. Running on \emph{GPU SMs} on the \texttt{KV fetch} stream as layer $\ell-1$ starts, the kernel formats 64-byte NVMe Read SQEs across PCIe into host-DRAM SQs and rings PCIe \texttt{sqdb} locally, or posts chained GPUNetIO WQEs and remote \texttt{sqdb} writes over RoCEv2. Although overlapped with layer $\ell-1$'s Attention start, command assembly ($11.0\,\mu$s locally and $10.7\,\mu$s remotely above the $5.1$--$7.7\,\mu$s floor; $63.6$--$66.6\,\mu$s total at large local batches) delays SSD reads and reduces layer $\ell-1$'s flash budget.
+    \item \textbf{Step 3 --- In-Flight SSD DMA ($\sim$1{,}005\,$\mu$s Local / $\sim$1{,}210\,$\mu$s Remote, Overlapped with Layer $\ell-1$):} This step hides physical flash read latency behind layer $\ell-1$'s execution ($1{,}500\,\mu$s, including $100\,\mu$s trailing \texttt{all-to-all}). While \emph{GPU SMs} run layer $\ell-1$, target enterprise SSDs DMA 4\,KiB KV pages and 16-byte CQEs into host staging DRAM---finishing $\sim$495\,$\mu$s early locally ($\sim$1,005\,$\mu$s vs.\ $1{,}500\,\mu$s) and $\sim$290\,$\mu$s early remotely ($\sim$1,210\,$\mu$s vs.\ $1{,}500\,\mu$s, with \emph{zero bytes transferred across RoCEv2 during compute}, \cref{fig:mflashkv_breakdown}(b)). Because a captured CUDA Graph uses static stream dependencies rather than dynamic I/O interrupts, launching \texttt{Finish} mid-layer while compute SMs are busy (e.g., $500\,\mu$s after \texttt{Issue}) traps GPU warps in $691$--$708\,\mu$s of cross-PCIe CQE spin-polling and stretches layer execution ($T_{\mathrm{exposed}} = 186.3\,\mu$s); GPU-initiated schedules therefore defer \texttt{Finish} until layer $\ell-1$'s trailing MoE \texttt{all-to-all} gap ($100\,\mu$s).
+    \item \textbf{Step 4 --- GPU CQE Harvesting (\texttt{Finish} Part~1, $28.4\,\mu$s Local / $114\,\mu$s Remote, Overlapped with \texttt{all-to-all}):} This step verifies that in-flight SSD reads have landed in host staging DRAM and advances NVMe CQs before consuming data. Starting at layer $\ell-1$'s trailing \texttt{all-to-all} gap, \emph{GPU warps} poll 16-byte CQEs in host DRAM across PCIe and write \texttt{cqdb} locally ($\sim$26.9\,$\mu$s pulling and parsing $1{,}845$ CQEs above the $\sim$1.5\,$\mu$s \texttt{cqdb} floor), or issue a RoCEv2 \texttt{RDMA\_READ} of the remote \texttt{CQ} plus a remote \texttt{cqdb} write---already consuming $28.4\%$ of the $100\,\mu$s gap locally and exceeding the entire gap remotely.
+    \item \textbf{Step 5 --- Staging-to-HBM Copy (\texttt{Finish} Part~2, $158.5\,\mu$s Local / $301$--$415\,\mu$s Remote, Overrunning \texttt{all-to-all}):} This final step scatters fetched 4\,KiB KV blocks from a contiguous staging buffer (in local host DRAM locally, or in the remote storage host's DRAM remotely) into non-contiguous HBM KV slots via local PCIe copies or multi-SGE RoCEv2 \texttt{RDMA\_READ}s. MFlashKV~\citep{xu2026mflashkv} runs Steps~4--5 under two policies: \texttt{ReadPolicy::Pipelined} polls CQEs first to confirm arrival before copying ready pages into HBM, whereas \texttt{ReadPolicy::Fused} speculatively combines CQE polling and data reads in one pass to save a round trip once flash reads finish. Under Pipelined (illustrated in \cref{fig:mflashkv_breakdown}(b)), \texttt{Finish} takes $186.8\,\mu$s locally and $528.7\,\mu$s over RoCEv2, overrunning $100\,\mu$s \texttt{all-to-all} to expose $87.9\,\mu$s/layer locally ($187.2\,\mu$s at $12.3\,$MiB bursts) and $430.6\,\mu$s/layer remotely (up to $706.3\,\mu$s on 2 QPs). Fused trims \texttt{Finish} to $181.5\,\mu$s locally and $415.1\,\mu$s remotely, exposing $83.3\,\mu$s/layer locally ($188.1\,\mu$s bursts) and $317.3\,\mu$s remotely.
+\end{enumerate}
+
+\paragraph{What If I/O Queues and Staging Buffers Are Placed in HBM?}
+Placing NVMe \texttt{SQ}/\texttt{CQ} rings and staging buffers directly in GPU HBM can reduce cross-PCIe queue traffic, but consumes substantial HBM capacity. Taking MFlashKV's \texttt{hbm=1} mode~\citep{xu2026mflashkv} as an example, each NVMe queue pair statically pins $8.16\,$MiB of HBM ($8\,$MiB for its $2{,}048$-slot staging buffer plus $160\,$KiB for \texttt{SQ}/\texttt{CQ}). Because this footprint scales linearly with the number of SSDs and queue pairs, an 8-GPU node connected to a $32$-SSD pool ($4$ QPs per SSD) pins $8.2\,$GiB of HBM that could otherwise cache KV blocks.
+
+\paragraph{Bottleneck Summary: Why All-GPU Offloading Falls Short.}
+Even when two-layer lookahead hides physical flash latency ($T_{\ell-1}^{\mathrm{layer}} \ge T_{\mathrm{SSD}}$), \textbf{placing the entire KV loading stack on the GPU still causes three core bottlenecks}:
+(1)~\emph{heavy in-GPU protocol control}: formatting 64-byte SQEs/WQEs and parsing 16-byte CQEs on GPU SMs takes $16.1$--$18.5\,\mu$s on submission (up to $66.6\,\mu$s at large batches) and $28.4$--$114\,\mu$s on completion;
+(2)~\emph{slow, rigid in-GPU cache maintenance}: running stateful LRU updates inside GPU kernels costs $21.3$--$22.0\,\mu$s/layer (up to $44.5\,\mu$s at $\mathrm{BS}=512$) while locking eviction policies inside GPU code; and
+(3)~\emph{exposed post-compute copy overrun}: with no host-side processor polling completions and streaming arrived pages during Step~3, all CQE polling and $7.21$--$12.3\,$MiB staging-to-HBM copies pile up inside \texttt{Finish} at layer $\ell-1$'s tail, overrunning trailing \texttt{all-to-all} to expose $87.9$--$187.2\,\mu$s/layer locally and $317.3$--$430.6\,\mu$s/layer over RoCEv2 (up to $706.3\,\mu$s on two QPs and $775.6$--$972.3\,\mu$s under cross-node \texttt{all-to-all} contention).
+Because all three stem from pushing control-heavy I/O and cache logic onto the GPU, we next test whether user-space CPU I/O stacks meet the latency and bandwidth demands of KV offloading.
+
+\section{User-Space CPU I/O: Fast, Scalable, and Core-Efficient}
+\label{sec:cpu_io}
+
+\subsection{User-Space vs.\ GPU-Initiated Storage I/O}
+\label{sec:cpu_io_bench}
+
+Prior GPU-initiated storage systems~\citep{qureshi2023bam,li2025gofs,xu2026mflashkv} move NVMe and RDMA drivers onto GPU SMs largely because CPU-driven 4\,KiB random reads appear slow and core-hungry. However, that conclusion rests on \emph{kernel-space} CPU I/O stacks, where per-request cost is dominated by OS syscalls, locks, and interrupts rather than the CPU itself. \emph{User-space} I/O stacks---such as SPDK-style NVMe polling~\citep{yang2017spdk} locally and \texttt{libibverbs} over RoCEv2---map hardware \texttt{SQ}/\texttt{CQ} rings and doorbells directly into user memory, bypassing the OS kernel entirely (\cref{sec:design_io}). To test whether the CPU is actually a bottleneck once the kernel is removed, we benchmark a standalone 1-core user-space CPU I/O stack head-to-head against MFlashKV's GPU-initiated I/O engine under both \texttt{ReadPolicy::Fused} and \texttt{ReadPolicy::Pipelined} (\cref{sec:background,fig:cpu_io_study}; \cref{fig:cpu_io_study} plots Fused while the text covers both) across local PCIe and remote RoCEv2 physical NVMe SSDs.
+
+\begin{figure}[t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_cpu_io_study.tex}}
+    \par
+    \caption{\textbf{Standalone 1-core user-space CPU I/O versus MFlashKV's default GPU-initiated I/O (Fused) across local PCIe and remote RoCEv2 physical NVMe SSDs.} \textbf{(a--c)} On local PCIe Gen4 NVMe SSDs, 1-core user-space NVMe polling matches or slightly edges out MFlashKV across P50/P99 latency and 1-to-2 SSD peak bandwidth ($8.61\,$GB/s $= 95.7\%$ rated). \textbf{(d--f)} On remote 200\,GbE RoCEv2 physical dual SSDs, 1-core \texttt{libibverbs} achieves up to $1.41\times$ lower P50 ($2.09\times$ lower P99) and reaches $8.36\,$GB/s ($92.9\%$ dual-SSD max, vs.\ $7.37\,$GB/s in MFlashKV).}
+    \label{fig:cpu_io_study}
+    \vspace{-5pt}
+\end{figure}
+
+\paragraph{Microbenchmark Setup and Data Flow.}
+This microbenchmark isolates pure CPU- vs.\ GPU-initiated storage I/O with zero compute overlap. Compared with the five-step pipeline in \cref{sec:background}, both baselines omit Step~1 (cache lookup/eviction), starting from random 4\,KiB block IDs and executing Steps~2--5 to deliver every page into scattered GPU HBM slots. In the CPU baseline, one pinned core drives the transfer: locally, it reads SSD blocks into pinned host staging DRAM, polls CQEs in host DRAM, and pipelines pages into HBM; remotely, target SSDs DMA blocks into contiguous remote staging DRAM, and the local CPU core pulls that contiguous buffer into local host DRAM over RDMA while pipelining pages into scattered HBM slots. MFlashKV performs the same SSD-to-HBM delivery (via local host DRAM staging or remote GPUDirect RDMA), except GPU warps drive all submission, CQE polling, and HBM transfers without CPU involvement.
+
+\paragraph{Local PCIe SSDs: Latency Parity and Single-Core Scaling.}
+\cref{fig:cpu_io_study}(a--c) compare 1-core user-space NVMe polling against MFlashKV on PCIe Gen4 $\times 4$ NVMe SSDs from $\mathrm{QD}=1$ to $7{,}680$ blocks ($30\,$MiB; Pipelined stays within $1\%$ of Fused). Across the full sweep, a single CPU core matches or slightly edges out GPU-initiated I/O in both median and tail latency---for example, $73.4$ vs.\ $78.4\,\mu$s P50 at $\mathrm{QD}=1$ and $3{,}652$ vs.\ $3{,}711\,\mu$s at $7{,}680$ blocks, with comparable P99. In throughput, one CPU core saturates a single SSD ($4.34\,$GB/s) and scales nearly linearly on two SSDs to $8.61\,$GB/s ($95.7\%$ of the $9.0\,$GB/s rated limit, vs.\ $8.48\,$GB/s for MFlashKV); adding more cores yields no further gain because the drives are already saturated. CPU I/O keeps pace because formatting commands and polling CQEs in local host DRAM avoids cross-PCIe control stalls, while pipelined H2D copies hide almost all of the host-to-GPU transfer behind ongoing SSD DMA.
+
+\paragraph{Remote RoCEv2 SSDs: Near-Local Dual-SSD Throughput and Lower Tail Latency.}
+\cref{fig:cpu_io_study}(d--f) repeat this comparison on remote pools backed by the same dual Solidigm SSDs over 200\,GbE RoCEv2 ($64$--$7{,}680$ blocks). Across all batch sizes, 1-core \texttt{libibverbs} outperforms both MFlashKV (Fused) and MFlashKV (Pipelined) in latency and bandwidth: at the standard $1{,}845$-block decode working set ($7.21\,$MiB), CPU I/O reduces P50 latency by $1.41\times$ vs.\ Fused and $1.14\times$ vs.\ Pipelined ($1{,}096$ vs.\ $1{,}549$/$1{,}248\,\mu$s), while at larger batches it avoids Fused's speculative tail spikes (up to $2.09\times$ lower P99) and reaches $8.36\,$GB/s ($92.9\%$ of the dual-SSD limit, vs.\ $7.37$/$7.13\,$GB/s for MFlashKV). This two-hop CPU path beats MFlashKV's 1-hop GPUDirect RDMA for two reasons: (1)~\emph{active poll--RDMA--H2D pipelining}: MFlashKV cannot overlap remote CQE polling with streaming transfers (Pipelined serializes CQE round trips, while Fused speculatively re-reads unready pages), whereas the CPU loop polls CQEs, pulls ready pages over RDMA, and pipelines TMA copies behind ongoing SSD reads; and (2)~\emph{exploiting remote buffer contiguity via host staging}: remote SSDs already DMA missed pages sequentially into a contiguous remote staging buffer, offering an opportunity for bulk contiguous RDMA; all-GPU I/O cannot exploit this contiguity because destination HBM KV slots are non-contiguous, forcing fragmented multi-SGE 4\,KiB BAR1 scatter writes, whereas the CPU poller pulls that buffer directly into contiguous local host DRAM via 1-SGE 256\,KiB \texttt{RDMA\_READ}s and offloads HBM scatter to TMA.
+
+\subsection{Challenges of Moving KV-Offloading Control to the CPU}
+\label{sec:challenges}
+
+Although user-space CPU I/O matches or beats GPU-initiated storage in standalone microbenchmarks, moving KV-offloading control and eviction maintenance back onto the host CPU inside an LLM serving loop raises two challenges:
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=2pt]
+    \item \textbf{GPU--CPU I/O Request and Completion Synchronization:} Moving storage drivers to the CPU requires GPU kernels and host threads to synchronize I/O requests and completions across PCIe. Using host-driver calls or locks breaks CUDA Graph capture, whereas lock-free handoff must ensure cross-device ordering and visibility without adding per-layer latency.
+    \item \textbf{GPU--CPU Eviction Synchronization:} Offloading eviction maintenance (such as exact LRU lists or prefix trees) to the CPU creates a tension between latency and consistency: updating eviction state synchronously stalls GPU lookups across PCIe, while updating asynchronously requires keeping CPU-side cold-slot selections consistent with live GPU block-table lookups.
+\end{itemize}
+
+\section{System Design of \sys{}}
+\label{sec:design}
+
+Our characterization shows that pushing the entire storage and cache stack onto GPU SMs mismatches hardware strengths: GPUs excel at parallel tensor compute, HBM block-table lookups, and bulk DMA, whereas control-intensive protocol drivers, stateful eviction maintenance, and asynchronous completion polling naturally belong on the host CPU. To address the challenges in \cref{sec:challenges}, we design \sys{} (\cref{fig:arch}) to decouple control-plane storage I/O and eviction maintenance onto the CPU while keeping parallel HBM block-table lookups and bulk data movement on the GPU across three components: (1)~a user-space CPU storage poller behind a lock-free, compact GPU--CPU communication queue (\cref{sec:design_io}) that eliminates GPU SQE formatting and CQE parsing; (2)~asynchronous CPU-side eviction maintenance over a GPU-owned HBM block address and epoch table (\cref{sec:design_lru}) that keeps block-table lookups fast and eviction slots disjoint from active compute; and (3)~an active CPU SSD proxy (\cref{sec:design_tma}) that harvests CQEs in local DRAM and pipelines arrived blocks into HBM via asynchronous GPU copy engines (e.g., Hopper TMA) behind compute, eliminating Step~5's copy overrun.
+
+\begin{figure}[t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig1_arch.tex}}
+    \par
+    \caption{\textbf{Cooperative CPU--GPU system architecture of \sys{}.} \textbf{(a)} Compact I/O control with user-space CPU drivers; \textbf{(b)} policy-agnostic HBM block-table lookup with pluggable CPU eviction maintenance; \textbf{(c)} active CPU CQE proxy pipelined with bulk HBM copies.}
+    \label{fig:arch}
+    \vspace{-6pt}
+\end{figure}
+
+\subsection{User-Space CPU NVMe Driver and Lightweight GPU--CPU Queue}
+\label{sec:design_io}
+
+\subsubsection{User-Space CPU Storage Poller}
+\label{sec:design_io_spdk}
+One pinned NUMA-local CPU core runs a non-blocking, SPDK-style~\citep{yang2017spdk} user-space NVMe and \texttt{libibverbs} polling loop across all local PCIe NVMe or remote RoCEv2 SSD queues (\cref{fig:arch}(a,c)). Upon receiving missed block IDs from the GPU (via the cross-device communication mechanism in \cref{sec:design_io_sync,sec:design_io_format}), the poller formats 64-byte NVMe Read SQEs (or RDMA WQEs) directly in local DRAM ($\sim$1.5\,$\mu$s/QP, or $5.9\,\mu$s across 4 QPs for $1{,}845$ misses), and rings \texttt{sqdb} early after the first 64 SQEs so flash DMA overlaps remaining command assembly. Throughout layer $\ell-1$ compute, because SSDs DMA 16-byte CQEs directly into host DRAM (often hitting CPU LLC via direct cache injection, e.g., DDIO), the CPU core polls \texttt{CQ} in local memory with zero cross-PCIe traffic, rings \texttt{cqdb}, and notifies the GPU as reads complete (\cref{sec:design_io_sync}). To enable this SPDK-style user-space polling with zero runtime OS syscalls, we reuse the same NVMe queue-pair (\texttt{SQ}/\texttt{CQ}), DMA buffer, and PCIe BAR0 doorbell (\texttt{sqdb}/\texttt{cqdb}) registration setup as MFlashKV~\citep{xu2026mflashkv} so the CPU poller can directly ring local or RDMA-exported remote doorbells (while remaining compatible with standard \texttt{vfio-pci} user-space bindings).
+
+\subsubsection{GPU--CPU Communication Queue and Cross-Device Synchronization}
+\label{sec:design_io_sync}
+To exchange compact I/O requests and completion signals between GPU kernels and the user-space CPU poller with minimal overhead, we place a lightweight GPU--CPU communication queue ($20.9\,$KiB per QP) in shared virtual memory via CUDA \emph{Unified Virtual Addressing (UVA)}, isolating the submission and completion channels on separate 128-byte cache lines to avoid false sharing (\cref{fig:comm_queue}(a)).
+
+\begin{figure}[t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_comm_queue.tex}}
+    \par
+    \caption{\textbf{GPU--CPU communication queue synchronization and compact bidirectional formats.} \textbf{(a)} Lock-free release--acquire ordering over 128\,B cache-line-isolated UVA channels guarantees cross-PCIe payload visibility without locks, syscalls, or GPU doorbells. \textbf{(b)} Stripping NVMe/RDMA headers shrinks GPU$\to$CPU requests $8\times$ (64\,B SQE $\to$ 8\,B ID) and CPU$\to$GPU completions $128\times$ (32\,KiB CQ $\to$ 256\,B bitmap or 8\,B counter).}
+    \label{fig:comm_queue}
+    \vspace{-6pt}
+\end{figure}
+
+\textbf{Synchronization Requirements: Ordering and Visibility.}
+Lock-free communication between the GPU and the CPU requires two properties whenever one side passes data via a status flag: \emph{ordering} (the consumer reads data only after the producer finishes writing it) and \emph{visibility} (writes propagate across caches and PCIe so the other processor observes fresh data). \sys{} enforces both in each direction (\cref{fig:comm_queue}(a)):
+\begin{enumerate}[leftmargin=1.6em,itemsep=1pt,topsep=1.5pt]
+    \item \textbf{GPU $\to$ CPU Request Handoff:} To achieve \emph{ordering}, GPU threads first finish writing all missed block IDs into the request buffer and synchronize within the thread group (e.g., warp sync) before a single thread updates the request sequence flag, while the CPU checks this flag with an acquire load before reading the block IDs. To achieve \emph{visibility}, the GPU publishes the sequence flag with a system-scoped release store (e.g., PTX \texttt{st.release.sys}), flushing prior payload writes across the CPU--GPU coherency domain so the CPU immediately observes both the new flag and the fresh request IDs.
+    \item \textbf{CPU $\to$ GPU Completion Handoff:} To achieve \emph{ordering}, PCIe ordering ensures each 4\,KiB SSD DMA lands in host DRAM before its CQE arrives, and the CPU updates the completion bitmap or counter via a release store only after polling that CQE; on the GPU, threads check this completion state before reading the fetched KV blocks. To achieve \emph{visibility}, the GPU reads the completion state with a system-scoped acquire load (e.g., PTX \texttt{ld.acquire.sys}) to bypass stale GPU cache lines, and synchronizes with the asynchronous copy unit (e.g., \texttt{fence.proxy.async}) so the bulk copy engine reads coherent KV data from host DRAM.
+\end{enumerate}
+
+\subsubsection{Compact Request and Completion Formats}
+\label{sec:design_io_format}
+Moving NVMe and RDMA protocol handling onto the CPU creates an opportunity to streamline the descriptor formats exposed to the GPU: rather than forcing GPU warps to understand, assemble, and parse hardware-level storage descriptors (opcodes, command IDs, PRP DMA pointers, phase bits, and doorbells), we distill the GPU--CPU queue into minimal logical formats that save GPU preparation and parsing time (\cref{fig:comm_queue}(b)):
+\begin{itemize}[leftmargin=1.5em,itemsep=2pt,topsep=2pt]
+    \item \textbf{Sent Format (\texttt{GPU $\to$ CPU}):} Each miss emits only an 8-byte \texttt{uint64\_t} logical block ID into \texttt{req\_blocks[]} plus one 16-byte wave header (\texttt{wave\_count}, \texttt{op}, \texttt{submit\_seq})---an $8\times$ payload reduction over 64-byte NVMe SQEs ($14.4\,$KiB vs.\ $115.3\,$KiB at $1{,}845$ misses; optional HBM addresses/\texttt{lkey}s apply only in zero-copy GPUDirect RDMA). Eliminating in-kernel 64-byte SQE/WQE formatting cuts GPU request preparation at $\sim$1,845 misses from $11.0\,\mu$s locally and $10.7\,\mu$s over RoCEv2 above the $5.1$--$7.7\,\mu$s launch/doorbell floor (with total submission rising to $63.6$--$66.6\,\mu$s at large local batches) down to $3.7$--$4.1\,\mu$s of coalesced ID writes ($0\,\mu$s GPU SQE formatting; $8.8$--$9.2\,\mu$s total \texttt{Issue} vs.\ $16.1$--$18.5\,\mu$s).
+    \item \textbf{Received Format (\texttt{CPU $\to$ GPU}):} Instead of exposing $2{,}048 \times 16\,$B $= 32\,$KiB of raw NVMe CQEs per queue for GPU warps to scan and validate, the CPU poller parses CQEs in local DRAM during compute and publishes two compact summaries: (1)~for streaming bulk copies (\cref{sec:design_tma}), a 256-byte \texttt{ready\_bitmap[32]} ($2{,}048$ bits across two 128\,B cache lines, 1 bit per 4\,KiB slot---$128\times$ smaller than $32\,$KiB of CQEs and readable by one warp in a single 32-lane load); and (2)~for wave completion, a single 8-byte \texttt{done\_seq} counter plus a 4-byte error count. Compared with pulling and parsing $1{,}845$ raw 16-byte CQEs on GPU warps ($\sim$26.9\,$\mu$s locally above the $\sim$1.5\,$\mu$s \texttt{cqdb} floor; $28.4\,\mu$s locally and $114\,\mu$s remotely in total), GPU CQE parsing drops to $0\,\mu$s, requiring $<1\,\mu$s to read the compact completion state.
+\end{itemize}
+\textbf{Reduced Overhead and CUDA Graph Compatibility.}
+Together, these compact formats strip both submission-side command formatting and completion-side CQE parsing off GPU SMs ($16.1$--$18.5\,\mu$s $\to 8.8$--$9.2\,\mu$s on submission and $28.4$--$114\,\mu$s $\to {<1}\,\mu$s on completion check), handing actual 64-byte SQE/WQE assembly ($5.9\,\mu$s across 4 QPs) and CQE polling to the CPU underneath compute. Moreover, because all queue interactions reduce to plain loads and stores against fixed UVA memory addresses without host driver calls or OS syscalls, every GPU kernel captures inside a single CUDA Graph.
+
+\subsection{Asynchronous CPU-Side Eviction Maintenance with HBM Block Address Table}
+\label{sec:design_lru}
+
+\sys{} decouples cache policy from GPU execution under \emph{single-writer ownership} (\cref{fig:async_lru}(a)): the GPU implements \emph{no eviction policy} (neither LRU nor tree logic), acting as a policy-agnostic FIFO consumer that exclusively writes an HBM block address table and per-slot epoch array. Like MFlashKV~\citep{xu2026mflashkv}, this table is a direct-indexed \texttt{block\_id}-to-slot array in HBM, but dropping embedded LRU list positions halves its entry size ($4\,$B vs.\ $8\,$B \texttt{int2}). Meanwhile, a background CPU core exclusively maintains the eviction structure (e.g., an exact-LRU list) and enqueues cold slots in eviction order into a candidate ring, communicating solely via two unidirectional asynchronous queues (GPU$\to$CPU access log and CPU$\to$GPU cold-candidate ring) with zero cross-device write conflicts.
+
+\begin{figure}[t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_async_lru.tex}}
+    \par
+    \caption{\textbf{Asynchronous CPU-side eviction maintenance and epoch-guarded lazy candidate synchronization.} \textbf{(a)} Strict single-writer five-stage loop (Stages~1--5): the GPU writes the HBM block address/epoch tables and consumes a mirrored cold-candidate ring in HBM, while a CPU core runs exact LRU (or \texttt{RadixTree}) and replenishes cold candidates in host DRAM. \textbf{(b)} Stage~2 timeline: comparing live GPU epochs against queued CPU epochs rescues re-hit candidates in $\mathcal{O}(1)$ time and enforces active-compute disjointness.}
+    \label{fig:async_lru}
+    \vspace{-6pt}
+\end{figure}
+
+\paragraph{Five-Stage Asynchronous Update Flow.}
+Each offloaded layer advances a monotonic \emph{epoch} counter and executes five decoupled stages matching Stages~1--5 of \cref{fig:async_lru}(a):
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.5pt,topsep=1pt]
+    \item \textbf{Parallel Block-Table Lookup and Freshness Stamping (Stage~1):} GPU threads probe the HBM block address table in parallel with zero pointer chasing, finishing in $5.9$--$17.0\,\mu$s across standard decode batches ($6.4$--$7.4\,\mu$s pure lookup at $19{,}200$ blocks; $10.2$--$10.7\,\mu$s even on a $256\,$MiB table, $>5\times$ GPU L2, \cref{sec:eval_e2e}). Each hit returns its HBM slot and stamps the current epoch into its HBM epoch entry; every access (block ID, slot, hit/miss flag) is appended as an 8-byte record to an HBM log buffer.
+    \item \textbf{Epoch-Guarded Lazy Eviction on Misses (Stage~2):} Pre-selected cold slots act only as a \emph{candidate list}---their old blocks stay mapped and hit-addressable ($100\%$ HBM utilization) until claimed. On a miss, the GPU pops a candidate tagged with the CPU's queued epoch $\tau_q$ from its HBM-mirrored ring and compares the slot's live GPU epoch against $\tau_q$ (\cref{fig:async_lru}(b)). If the GPU epoch is newer (e.g., \texttt{Slot~4} queued at epoch~10, re-hit at epoch~11), the GPU skips it and pops the next candidate (\texttt{Slot~7}); otherwise, it lazily unmaps the old block, binds the new block, stamps the current epoch, and emits the storage read.
+    \item \textbf{Zero-SM Background Log Streaming (GPU $\to$ CPU, Stage~3):} Once storage reads are issued, while layer $\ell-1$ runs on the main stream, the GPU hardware Copy Engine asynchronously transfers the compact 8-byte/block access log to host DRAM ($\sim$12\,$\mu$s, using zero GPU SMs).
+    \item \textbf{Off-Path Exact-LRU Maintenance and Cold-Slot Selection (Stage~4):} Reading the log in local host DRAM, the background CPU core first reconciles all GPU-popped (or epoch-skipped) slots back to the hot (MRU) end, replays all logged hits and misses in exact order to update its exact-LRU list (or \texttt{RadixTree}), and selects the coldest slots from the cold (LRU) end---tagged with its latest processed epoch $\tau_q$---into the host-side candidate ring ($168$--$205\,\mu$s, never writing the GPU table).
+    \item \textbf{Background Candidate-Ring Mirroring (CPU $\to$ GPU, Stage~5):} Off the critical path, replenished candidates are mirrored into GPU HBM so later misses pop locally with zero PCIe waits.
+\end{enumerate}
+
+\Needspace{6\baselineskip}
+\paragraph{Correctness and Freshness Guarantees.}
+This asymmetric split guarantees three invariants without cross-device locks or GPU-side list updates:
+\begin{itemize}[leftmargin=1.5em,itemsep=0.5pt,topsep=1pt]
+    \item \textbf{Zero Write Conflicts and Full HBM Utilization:} Because only the GPU writes the HBM block address table and only the CPU mutates the LRU list, both sides progress concurrently with zero lock contention; because pre-queued candidates stay live until popped, pre-selection wastes zero cache capacity.
+    \item \textbf{Stale-Eviction Safety and Active-Compute Disjointness:} Even under asynchronous CPU lag, any slot re-hit in the current epoch or actively read by layer $\ell-1$'s ongoing compute already carries a live GPU epoch newer than $\tau_q$, so the $\mathcal{O}(1)$ epoch check blocks both stale evictions and overwrites of live compute slots.
+    \item \textbf{Timely Updates and Hit-Rate Parity:} Streaming the log ($\sim$12\,$\mu$s) and updating $19{,}200$ entries on one CPU core ($168$--$205\,\mu$s for LRU; $236.5$--$358.6\,\mu$s for \texttt{RadixTree}) completes $4.2$--$8.9\times$ faster than a $1.2$--$1.8\,$ms compute window---matching synchronous GPU-LRU hit rates within $\le 0.02\%$ (\cref{sec:eval_e2e}).
+\end{itemize}
+
+\paragraph{Supporting Richer Host Structures (e.g., SGLang \texttt{RadixTree}).}
+Because the GPU acts as a policy-agnostic FIFO consumer over the candidate ring, \sys{} can swap host eviction structures without modifying any GPU kernels. Any host policy simply runs on the CPU core and enqueues its victims in eviction order into the same candidate ring. For instance, replacing standard LRU with SGLang's \texttt{RadixTree}~\citep{zheng2024sglang} lets the CPU propagate recency up shared prefix paths and replenish the ring strictly from unpinned leaves; if the scheduler pins a slot already in the ring, bumping its GPU epoch causes Stage~2's check to skip it automatically (\cref{sec:eval_radix}).
+
+\subsection{CPU as an Active SSD Proxy Hiding CQE Harvesting and Destination Copies}
+\label{sec:design_tma}
+
+In GPU-initiated stacks, staging-to-HBM copies strictly depend on CQE polling to confirm data arrival; because GPU kernels cannot spare SMs without interfering with compute and cannot tell when individual SSD reads land (forcing early launches into blind SM spin-polling across PCIe), they must defer \texttt{Finish} and serialize staging transfers behind polling (\cref{sec:background}). Keeping I/O control on the CPU breaks this serialization: because newly claimed miss slots are disjoint from layer $\ell-1$'s active KV inputs (\cref{sec:design_lru}), \sys{} uses the host poller as an \emph{active SSD proxy} to harvest completions without GPU SMs and pipeline staging-to-HBM copies as blocks arrive (\cref{fig:arch}(c)):
+\begin{enumerate}[leftmargin=1.6em,itemsep=1.5pt,topsep=2pt]
+    \item \textbf{Local CPU CQE Harvesting:} While the GPU runs layer $\ell-1$ on the main stream, the CPU poller harvests incoming NVMe/RDMA CQEs in local host DRAM (zero cross-PCIe polling) and marks each arrived 4\,KiB block in the queue's ready bitmap.
+    \item \textbf{Exploiting Remote Buffer Contiguity via Host-DRAM Staging:} On disaggregated remote storage nodes, NVMe SSDs already DMA missed 4\,KiB blocks sequentially into a contiguous remote staging buffer, offering an opportunity for bulk contiguous network transfers. All-GPU I/O cannot exploit this contiguity because destination KV-cache slots in GPU HBM are non-contiguous, forcing fragmented multi-SGE 4\,KiB BAR1 scatter writes across the network. By receiving into a contiguous local pinned host DRAM staging buffer instead, \sys{}'s CPU poller exploits this contiguity end-to-end across RoCEv2---pulling up to $64$ arrived blocks per 1-SGE 256\,KiB \texttt{RDMA\_READ} concurrently behind ongoing physical SSD reads (with zero DOCA GPUNetIO or \texttt{nvidia-peermem} dependency) and completing KV traffic before trailing MoE \texttt{all-to-all} begins---while offloading the scattered 4\,KiB writes into non-contiguous HBM slots to fast local PCIe Gen5 pipelining (\cref{sec:eval_e2e,sec:eval_breakdown}).
+    \item \textbf{Streaming Bulk Copies as Blocks Arrive:} As blocks land in host staging DRAM, \sys{} pipelines 4\,KiB copies into destination HBM slots via asynchronous GPU engines---supporting both background-stream bulk copies (e.g., Hopper TMA driven by the ready bitmap) and zero-SM Copy-Engine DMA (or GPUDirect RDMA) driven by the CPU proxy---overlapping copies with remaining SSD reads and compute (with a single-counter batched fallback, \cref{sec:eval_breakdown,sec:eval_ablation}).
+    \item \textbf{Near-Zero Post-Compute Synchronization:} Once layer $\ell-1$ ends, CQE harvesting and HBM copies have already finished in the background; the main stream performs only a lightweight event wait (\texttt{cudaStreamWaitEvent}, $0.9$--$1.1\,\mu$s; $2.4$--$3.4\,\mu$s total exposed overhead) before layer $\ell$ begins.
+\end{enumerate}
+
+\section{Experimental Evaluation}
+\label{sec:eval}
+
+We organize our evaluation top-down around four questions:
+(1)~How much does \sys{} reduce end-to-end latency and exposed overhead across local PCIe and remote RoCEv2 SSDs, and how well does it hold up under heavy host CPU load and large block tables (\cref{sec:eval_e2e})?
+(2)~Where do those gains arise on the critical-path timeline, and how sensitive is $T_{\mathrm{exposed}}$ to compute and \texttt{all-to-all} overlap windows (\cref{sec:eval_breakdown})?
+(3)~How much does each component contribute, what GPU compute interference does it incur, and how do its submission and \texttt{Finish} gains scale across batch sizes and compute windows (\cref{sec:eval_ablation})?
+(4)~How effectively does \sys{} support richer host cache policies such as SGLang \texttt{RadixTree} on public production traces (\cref{sec:eval_radix})?
+
+\subsection{Experimental Setup}
+\label{sec:eval_setup}
+
+\paragraph{Hardware Testbed.}
+All experiments run on a dual-socket Intel Xeon server (224 threads) with compute pinned to NUMA Node~1: NVIDIA H20 GPUs ($50\,$MiB L2, $96\,$GiB HBM3e), dual Solidigm 6.4\,TB PCIe Gen4 $\times 4$ NVMe SSDs ($Q = 4$ hardware QPs, depth $2{,}048$), and dual 200\,GbE Mellanox ConnectX RoCEv2 RNICs (NVIDIA DOCA 3.4 GPUNetIO and \texttt{nvidia-peermem} enabled). Every local and disaggregated benchmark reads physical Solidigm SSDs over the same registered NVMe queue pairs and BAR0 doorbells (\cref{sec:design_io}); in disaggregated mode, a user-space RDMA target on NUMA Node~0's RNIC serves those SSD queues and zero-copy staging buffers across the 200\,GbE switch to NUMA Node~1's GPU-local RNIC. By default, \sys{} pins one physical CPU core for NVMe/RDMA polling and one for asynchronous eviction maintenance.
+
+\paragraph{Model Simulation and Workload Parameters.}
+Because MFlashKV's 3T model (MiniMax-M4) is closed-source while its GPU I/O and \texttt{PureLRU} kernels are open-source~\citep{xu2026mflashkv}, we run the full KV-offloading stacks on H20 GPUs and simulate only the forward compute windows. The trailing MoE \texttt{all-to-all} durations are measured directly on our 8-GPU NVLink H20 server ($64$--$126\,\mu$s in decode, set to $100\,\mu$s by default and swept across $50$--$250\,\mu$s):
+\begin{itemize}[leftmargin=1.5em,itemsep=0.5pt,topsep=1pt]
+    \item \textbf{Schedule \& Compute Windows:} MFlashKV's three-stream two-layer lookahead (\cref{fig:mflashkv_breakdown}(b)), with $T_{\ell-1}^{\mathrm{layer}}$ calibrated to its $0.55$--$2.2\,$ms curve ($T_{\ell-2}^{\mathrm{MoE}} \approx 0.6\,T_{\ell-1}^{\mathrm{layer}}$; default $1.5\,$ms within $\mathrm{BS}=64$--$96$'s $1.14$--$1.62\,$ms).
+    \item \textbf{KV Working Set:} 4\,KiB blocks ($16$ tokens/block), $19{,}200$ queried blocks/layer across our primary decode regimes ($83.6\%$--$93.1\%$ hit rates, $5.2$--$12.3\,$MiB misses; default $90.4\%$, $1{,}845$ misses $= 7.21\,$MiB).
+    \item \textbf{Faithfulness \& Sweeps:} Captured CUDA Graphs interact with forward kernels only at stream-event boundaries (SM/HBM interference is audited via a real $128\,$MiB active-SM kernel in \cref{sec:eval_ablation}); we sweep $T_{\ell-1}^{\mathrm{layer}}$ ($0\to 1.8\,$ms, up to $2.5\,$ms at $\mathrm{BS}=512$), $T_{\mathrm{a2a}}$ ($50\to 250\,\mu$s), $\mathrm{BS}=1\to 512$, and context lengths ($2\mathrm{K}$--$128\mathrm{K}$ tokens, $81.2\%$--$97.8\%$ hit rates).
+\end{itemize}
+
+\paragraph{Compared Baselines.}
+We compare four systems compiled with CUDA 12.8 (\texttt{-O3 -arch=sm\_90}) and replayed as single captured three-stream CUDA Graphs over identical block-selection traces across local PCIe NVMe and remote RoCEv2 modes:
+(1)~\textbf{MFlashKV (Pipelined)}~\citep{xu2026mflashkv}: official all-GPU \texttt{PureLRU} + GPU-initiated NVMe/RoCEv2 \texttt{ReadPolicy::Pipelined} (\cref{sec:background});
+(2)~\textbf{MFlashKV (Fused)}~\citep{xu2026mflashkv}: official all-GPU \texttt{PureLRU} + speculative \texttt{ReadPolicy::Fused} (\cref{sec:background});
+(3)~\textbf{\sys{} (w/o Bulk Copy)}: cooperative CPU user-space driver + asynchronous CPU LRU with \texttt{Finish}-time H2D copy; and
+(4)~\textbf{\sys{}}: full cooperative runtime with in-compute bulk-copy streaming (Hopper TMA, with optional zero-SM Copy-Engine fallback).
+Every benchmark verifies bit-exact 4{,}096-byte payloads across pre-poisoned HBM buffers against SHA-256 and reference reads (100\% pass).
+
+\subsection{End-to-End Performance}
+\label{sec:eval_e2e}
+
+\begin{figure}[!t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_e2e.tex}}
+    \par
+    \caption{\textbf{End-to-end per-layer wall-clock P50 latency across all four systems.} \textbf{(a)} Local PCIe Gen4 NVMe (4 QPs): \sys{} reduces per-layer wall-clock latency by $3.6$--$9.3\%$. \textbf{(b)} Disaggregated remote RoCEv2 physical dual SSDs ($T_{\ell-1}^{\mathrm{layer}} = 1.5\,$ms, $7.21\,$MiB): \sys{} cuts per-layer latency by $21.5$--$33.8\%$ vs.\ MFlashKV (Pipelined) ($17.3$--$39.0\%$ vs.\ Fused).}
+    \label{fig:eval_e2e}
+    \vspace{-7pt}
+\end{figure}
+
+\cref{fig:eval_e2e} compares end-to-end per-layer wall-clock latency ($T_{\mathrm{step}}^{\mathrm{total}}$) across all four systems on local PCIe and disaggregated RoCEv2 physical SSD workloads:
+\begin{itemize}[leftmargin=1.5em,itemsep=1.5pt,topsep=2pt]
+    \item \textbf{Local PCIe NVMe Serving (\cref{fig:eval_e2e}(a)):} Whenever miss volume exceeds what trailing MoE \texttt{all-to-all} can hide, eliminating exposed CQE polling and staging copies speeds up every decode layer. \sys{} reduces end-to-end per-layer latency by $3.6\%$--$9.3\%$ across the four regimes---for example, from $1{,}591.1$ to $1{,}506.0\,\mu$s under Standard Decode ($-5.3\%$, saving $5.45\,$ms per 64-layer step) and from $1{,}990.6$ to $1{,}806.1\,\mu$s under Heavy Miss Bursts ($-9.3\%$, saving $11.81\,$ms/step). Even \sys{} (w/o Bulk Copy) outperforms both MFlashKV baselines by $24$--$40\,\mu$s/layer simply by removing cross-PCIe CQE polling.
+    \item \textbf{Disaggregated Remote RoCEv2 Serving (\cref{fig:eval_e2e}(b)):} Using the same GPU--CPU queue ABI over \texttt{libibverbs}, \sys{} pipelines 256\,KiB host-staged \texttt{RDMA\_READ}s and HBM copies behind ongoing dual-SSD reads inside layer $\ell-1$ compute ($\sim$1,171\,$\mu$s total background time), holding end-to-end latency near the $1.5\,$ms compute floor ($1{,}505$--$1{,}515\,\mu$s). Because MFlashKV defers all remote CQE harvesting and multi-SGE GPUDirect transfers until \texttt{Finish}, \sys{} reduces wall-clock latency by $22.1\%$ on 4 QPs ($1{,}933.5\to 1{,}505.8\,\mu$s) and $31.8\%$ on 2 QPs ($2{,}209.0\to 1{,}505.6\,\mu$s, saving $45.0\,$ms per 64-layer step; $17.3\%$--$22.5\%$ vs.\ Fused). Under active cross-node RoCEv2 \texttt{all-to-all} contention, MFlashKV dumps its $7.21\,$MiB KV burst directly onto trailing \texttt{all-to-all} (inflating \texttt{a2a} $5.4$--$6.7\times$), whereas \sys{} finishes KV RDMA before \texttt{all-to-all} starts (leaving \texttt{a2a} within $1.1\,\mu$s of its uncontended baseline), cutting wall-clock latency by $21.5\%$ at $+2\,$MiB and $33.8\%$ at $+3.5\,$MiB ($29.6\%$--$39.0\%$ vs.\ Fused).
+    \item \textbf{Small and Large Workloads:} Sweeping $\mathrm{BS}=1\to 512$ and context lengths ($2\mathrm{K}$--$128\mathrm{K}$ tokens) shows no regressions. At tiny miss counts ($\mathrm{BS}=1$--$8$, $2\mathrm{K}$--$8\mathrm{K}$ contexts), \texttt{Finish} fits inside trailing \texttt{all-to-all} for all four systems ($<3\,\mu$s exposed), while \sys{} still trims GPU \texttt{Plan+Issue}. At large payloads ($\mathrm{BS}=256$--$512$ and $128\mathrm{K}$ context, up to $31.6\,$MiB) that saturate our two SSDs, 1-core \sys{} sustains $8.2$--$8.4\,$GB/s while trimming P50 by $17$--$53\,\mu$s (an 8-SSD node at $33.7\,$GB/s would return $31.6\,$MiB inside the compute window).
+\end{itemize}
+
+\begin{figure}[!t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_workloads_texp.tex}}
+    \par
+    \caption{\textbf{Exposed critical-path latency ($T_{\mathrm{exposed}}$) across all eight local PCIe and remote RoCEv2 workloads of \cref{fig:eval_e2e} (log scale, all four systems).} Labels show \sys{} reduction factors relative to MFlashKV (Pipelined).}
+    \label{fig:eval_workloads_texp}
+    \vspace{-4pt}
+\end{figure}
+
+\paragraph{Exposed Critical-Path Latency (\cref{fig:eval_workloads_texp}).}
+Across all eight serving workloads matching \cref{fig:eval_e2e}, \sys{} cuts $T_{\mathrm{exposed}}$ by $3.2\times$ at $\mathrm{BS}=16$ ($45.1\to 14.2\,\mu$s), by $94.2$--$98.4\%$ ($17.3$--$62.2\times$) across High-Hit, Standard, and Heavy-Burst local decode layers ($47.6$--$187.2\,\mu$s down to $2.8$--$3.0\,\mu$s), and by $99.2$--$99.7\%$ ($125$--$297\times$ vs.\ Pipelined; $113$--$373\times$ vs.\ Fused) across all four disaggregated RoCEv2 regimes ($419.1$--$775.6\,\mu$s down to $2.6$--$3.4\,\mu$s).
+
+\begin{figure}[!ht]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_l2_stress.tex}}
+    \par
+    \caption{\textbf{End-to-end performance under heavy host CPU load and large block-table scaling} (\texttt{a2a} $= 100\,\mu$s). \textbf{(a)} Under $\sim$80\% host CPU load ($180$ background CPU compute workers across $224$ threads) with 1--2 GPUs, \sys{} keeps P50 $T_{\mathrm{exposed}}$ steady at $2.4\,\mu$s ($45$--$68\times$ lower than MFlashKV). \textbf{(b)} Scaling the HBM block table $64\times$ to $256\,$MiB ($>5\times$ Hopper's $50\,$MiB L2) keeps \sys{} steady at $2.75\,\mu$s ($6.1$--$26.7\times$ lower).}
+    \label{fig:eval_l2_stress}
+    \vspace{-4pt}
+\end{figure}
+
+\paragraph{Host CPU Load and Multi-GPU Contention (\cref{fig:eval_l2_stress}(a)).}
+To test whether \sys{} degrades under heavy host load or multi-GPU SSD sharing, we run 1--2 H20 GPUs concurrently ($6.05\,$MiB/step per GPU, 2 QPs/GPU, \texttt{a2a} $= 100\,\mu$s) alongside $180$ background CPU compute processes ($\sim$80\% utilization across all $224$ host threads). Heavy host load triggers CPU/uncore frequency throttling and shared LLC contention (evicting DDIO-cached staging pages), adding $\sim$60\,$\mu$s to \texttt{Finish}-time cross-PCIe reads from host staging DRAM across all \texttt{Finish}-copy baselines---stretching P50 $T_{\mathrm{exposed}}$ to $164$--$166\,\mu$s for MFlashKV (Pipelined, up from $108$--$112\,\mu$s), $138$--$139\,\mu$s for Fused ($78$--$80\,\mu$s), and $97$--$99\,\mu$s for \sys{} (w/o Bulk Copy, $39\,\mu$s). Because \sys{} hides bulk H2D copies and asynchronous eviction maintenance inside the $1{,}400\,\mu$s compute window, it absorbs that slowdown and holds P50 $T_{\mathrm{exposed}}$ steady at $2.4\,\mu$s on 1--2 GPUs ($45$--$68\times$ lower than MFlashKV, $-9.7$--$9.8\%$ end-to-end, $8.43\,$GB/s aggregate).
+
+\paragraph{Large Block-Table Scaling (\cref{fig:eval_l2_stress}(b)).}
+Scaling the block table $64\times$ from $1\,$M ($4\,$MiB) to $64\,$M keys ($256\,$MiB, $>5\times$ Hopper's $50\,$MiB L2; $16\,$GiB HBM pool) keeps GPU \texttt{Plan} steady at $10.2$--$10.7\,\mu$s (vs.\ $17.9$--$21.1\,\mu$s in MFlashKV) and \sys{} $T_{\mathrm{exposed}}$ at $2.75\,\mu$s ($6.1$--$26.7\times$ lower than MFlashKV), while matching GPU \texttt{PureLRU} hit rates ($\le 0.02\%$ diff).
+
+\subsection{Critical-Path Breakdown and Overlap-Window Sensitivity}
+\label{sec:eval_breakdown}
+
+\begin{figure}[!ht]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_timeline_breakdown.tex}}
+    \par
+    \caption{\textbf{Multi-stream critical-path timeline contrasting MFlashKV (Pipelined) vs.\ \sys{}} ($19{,}200$ keys, $1{,}500\,\mu$s, \texttt{a2a} $= 100\,\mu$s, $Q=4$). \sys{} hides SQE/WQE assembly, CQE polling, async LRU, and HBM copies in compute, cutting $T_{\mathrm{exposed}}$ from $87.9$ to $2.9\,\mu$s locally \textbf{(a)} and $430.6$ to $2.8\,\mu$s over RoCEv2 \textbf{(b)}.}
+    \label{fig:eval_timeline}
+    \vspace{-4pt}
+\end{figure}
+
+\paragraph{Critical-Path Timeline Breakdown (\cref{fig:eval_timeline}).}
+Placing \sys{} on \cref{fig:mflashkv_breakdown}(b) ($19{,}200$ blocks, $\sim$1,845 misses $= 7.21\,$MiB, $1{,}500\,\mu$s, \texttt{a2a} $= 100\,\mu$s) pinpoints our savings:
+(1)~\emph{Locally (\cref{fig:eval_timeline}(a))}, MFlashKV's $186.8\,\mu$s \texttt{Finish} ($181.5\,\mu$s Fused) overruns \texttt{all-to-all} by $87.9\,\mu$s alongside $37.4\,\mu$s \texttt{Plan+Issue}; \sys{} cuts \texttt{Plan+Issue} to $17.0 + 8.8\,\mu$s (with $6.4\,\mu$s pure lookup and $0\,\mu$s GPU SQE formatting) while the CPU poller harvests CQEs and streams HBM copies in compute ($0.9\,\mu$s \texttt{join}; $T_{\mathrm{exposed}} = 2.9\,\mu$s, $30.2\times$ lower).
+(2)~\emph{Over RoCEv2 (\cref{fig:eval_timeline}(b))}, MFlashKV moves zero bytes in compute while remote physical SSDs finish in $\sim$1,210\,$\mu$s, exposing $317.3$--$430.6\,\mu$s; \sys{} shrinks \texttt{Plan+Issue} ($40.5\to 25.4\,\mu$s) and pipelines SSD DMA, bulk 256\,KiB host-staged RDMA, and HBM copies in $\sim$1,171\,$\mu$s inside compute ($1.0\,\mu$s \texttt{join}; $T_{\mathrm{exposed}} = 2.8\,\mu$s, $113$--$154\times$ lower).
+
+\begin{figure}[!ht]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_breakdown.tex}}
+    \par
+    \caption{\textbf{Sensitivity of $T_{\mathrm{exposed}}$ to overlap windows across local PCIe and remote RoCEv2 physical SSDs.} \textbf{(a)} Local trailing \texttt{all-to-all} sweep ($50\to 250\,\mu$s, $1{,}845$ misses; shaded band: 8-GPU NVLink \texttt{EP=8} \texttt{a2a} $= 64$--$126\,\mu$s). \textbf{(b)} Remote RoCEv2 2-QP compute-window sweep ($0\to 1.8\,$ms, $7.21\,$MiB, physical dual SSDs) across all four systems.}
+    \label{fig:eval_breakdown}
+    \vspace{-7pt}
+\end{figure}
+
+\paragraph{Sensitivity to Overlap Windows (\cref{fig:eval_breakdown}).}
+Sweeping local $T_{\mathrm{a2a}}$ from $50$ to $250\,\mu$s (\cref{fig:eval_breakdown}(a)) shows that MFlashKV depends linearly on communication slack ($138.2\,\mu$s exposed at \texttt{a2a} $= 50\,\mu$s, dropping to zero only once \texttt{a2a} $\ge 190\,\mu$s), whereas \sys{} remains flat at $2.9\,\mu$s regardless of gap width. Over remote RoCEv2 physical SSDs on 2 QPs (\cref{fig:eval_breakdown}(b)), pipelining bulk 256\,KiB host-staged RDMA and HBM scatter directly behind ongoing $\sim$1,050\,$\mu$s SSD reads cuts zero-overlap ($T_{\ell-1}^{\mathrm{layer}} = 0$) latency from $1{,}673$--$1{,}700\,\mu$s in MFlashKV to $1{,}161\,\mu$s ($1.44$--$1.46\times$ faster, within $\sim$100\,$\mu$s of raw flash latency). Across short compute windows ($0.2$--$1.0\,$ms), \sys{} maintains a $1.45$--$7.58\times$ advantage; once $T_{\ell-1}^{\mathrm{layer}} \ge 1.2\,$ms covers physical flash reads, \sys{} drops $T_{\mathrm{exposed}}$ to $2.9\,\mu$s ($144$--$251\times$ lower than MFlashKV's $422$--$738\,\mu$s).
+
+\subsection{Ablation Study}
+\label{sec:eval_ablation}
+
+\begin{figure}[!ht]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_ablation_breakdown.tex}}
+    \par
+    \caption{\textbf{Component-wise breakdown of \sys{}'s three mechanisms} ($19{,}200$ keys, $1{,}548$ misses $= 6.05\,$MiB, $1.5\,$ms, \texttt{a2a} $= 100\,\mu$s; $91.9\%$ LRU hit rate). \textbf{(a)} GPU control overhead (\texttt{Plan+Issue}). \textbf{(b)} Critical-path \texttt{Finish} and $T_{\mathrm{exposed}}$ starting from MFlashKV (Pipelined).}
+    \label{fig:eval_ablation_breakdown}
+    \vspace{-4pt}
+\end{figure}
+
+\paragraph{Component-Wise Breakdown and Compute Interference (\cref{fig:eval_ablation_breakdown}).}
+Building incrementally from MFlashKV (Pipelined) to \sys{} isolates each mechanism:
+(1)~\emph{Async CPU-Side Eviction Maintenance (\cref{sec:design_lru}, \cref{fig:eval_ablation_breakdown}(a))} cuts GPU \texttt{Plan} $1.68\times$ ($20.8\to 12.4\,\mu$s; $3.1\times$ to $6.4\,\mu$s pure lookup) at identical $91.9\%$ hit rate and $+0.02\%$ $\Delta T_{\mathrm{cmp}}$;
+(2)~\emph{User-Space CPU Driver \& Compact 8\,B Queue (\cref{sec:design_io}, \cref{fig:eval_ablation_breakdown}(a,b))} cuts GPU \texttt{Issue} $1.79\times$ ($14.3\to 8.0\,\mu$s; $-42\%$ combined \texttt{Plan+Issue}) and removes $24.9\,\mu$s of cross-PCIe CQE polling from \texttt{Finish} ($159.0\to 134.1\,\mu$s), cutting $T_{\mathrm{exposed}}$ by $39.7\%$ ($60.0\to 36.2\,\mu$s) at $+0.04\%$ $\Delta T_{\mathrm{cmp}}$; and
+(3)~\emph{Active-Proxy Bulk Copies (\cref{sec:design_tma}, \cref{fig:eval_ablation_breakdown}(b))} drops \texttt{Finish} from $134.4$ to $0.9\,\mu$s, cutting $T_{\mathrm{exposed}}$ by $95.5\%$ ($22.1\times$, $60.0\to 2.7\,\mu$s) and end-to-end latency ($1{,}563.3\to 1{,}506.0\,\mu$s), stretching a concurrent $128\,$MiB HBM/L2-thrashing kernel by only $+0.45\%$ ($+0.04\%$ idle; net active-SM step $-28.1\,\mu$s).
+
+\begin{figure}[!ht]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_ablation.tex}}
+    \par
+    \caption{\textbf{Batch scaling and local \texttt{Finish} latency across all four systems.} \textbf{(a)} Compact 8\,B queue vs.\ 64\,B NVMe SQEs across $\mathrm{BS}=1\to 512$ (up to $2.66\times$ faster GPU \texttt{Issue}). \textbf{(b)} Local compute-window sweep ($0\to 1.8\,$ms, $6.05\,$MiB) showing Stage~1 ($-25.3\,\mu$s CQE poll) and Stage~2 ($-133.3\,\mu$s H2D copy) reductions at $T_{\ell-1}^{\mathrm{layer}} \ge 1.2\,$ms.}
+    \label{fig:eval_ablation}
+    \vspace{-4pt}
+\end{figure}
+
+\paragraph{Batch Scaling and Local \texttt{Finish} Latency (\cref{fig:eval_ablation}).}
+Across batch sizes (\cref{fig:eval_ablation}(a)), both \sys{} variants share the 8\,B demand queue and widen the GPU \texttt{Issue} speedup from $1.79\times$ at standard decode to $2.66\times$ at $\mathrm{BS}=512$ ($63.6\to 23.9\,\mu$s) and $2.65\times$ at $128\mathrm{K}$ context ($66.6\to 25.1\,\mu$s). Across local compute windows (\cref{fig:eval_ablation}(b)), \sys{} shows zero regression at $T_{\ell-1}^{\mathrm{layer}} = 0$ ($1{,}131$ vs.\ $1{,}137\,\mu$s exposed) and reduces \texttt{Finish} in two clean stages once $T_{\ell-1}^{\mathrm{layer}} \ge 1.2\,$ms: Stage~1 (\sys{} (w/o Bulk Copy)) strips $25.3\,\mu$s of CQE polling ($159.6\to 134.3\,\mu$s), and Stage~2 (\sys{}) pipelines the remaining $133.3\,\mu$s of H2D copy inside compute down to $0.9\,\mu$s ($T_{\mathrm{exposed}} = 2.8\,\mu$s, $14.6$--$25.3\times$ lower).
+
+\subsection{Case Study: SGLang \texttt{RadixTree} Integration}
+\label{sec:eval_radix}
+
+\begin{figure}[!t]
+    \centering
+    \resizebox{\textwidth}{!}{\input{figures/fig_eval_radix.tex}}
+    \par
+    \caption{\textbf{SGLang \texttt{RadixTree} integration vs.\ GPU and CPU LRU on Hopper H20 across three public production traces} ($256\,$MiB HBM cache, $19{,}200$ blocks/layer, $T_{\ell-1}^{\mathrm{layer}} = 1{,}500\,\mu$s, \texttt{a2a} $= 100\,\mu$s). All metrics are \emph{per-layer} ($\mu$s/layer): \textbf{(a)} GPU cache-lookup (\texttt{Plan}) latency; \textbf{(b)} physical SSD misses/layer; \textbf{(c)} median single-layer exposed latency (\textbf{P50 $T_{\mathrm{exposed}}$}); and \textbf{(d)} mean end-to-end per-layer wall-clock latency ($T_{\mathrm{step}}^{\mathrm{total}} = 1{,}500\,\mu\text{s} + T_{\mathrm{exposed}}$, dashed line marks $1{,}500\,\mu$s compute floor).}
+    \label{fig:eval_radix}
+    \vspace{-4pt}
+\end{figure}
+
+Finally, we evaluate our asynchronous CPU \texttt{RadixTree} engine (\cref{sec:design_lru}, verified via a C-ABI bridge against upstream SGLang \texttt{RadixCache}) by replaying three open-source production traces over dual-SSD NVMe inside captured three-stream CUDA Graphs (\cref{fig:eval_radix}): Moonshot AI's Kimi \emph{Mooncake-Conv} (\texttt{conversation\_\allowbreak trace.jsonl}, $12.9\mathrm{K}$ avg.\ tokens, $44$ multi-turn sessions) and \emph{Mooncake-Agent} (\texttt{toolagent\_\allowbreak trace.jsonl}, $8.4\mathrm{K}$ avg.\ tokens, $65$ sessions)~\citep{qin2025mooncake}, and Alibaba Cloud's \emph{Bailian-Coder} (\texttt{qwen\_\allowbreak coder\_\allowbreak blksz\_\allowbreak 16.jsonl}, $5.6\mathrm{K}$ avg.\ tokens, $186$ coding sessions)~\citep{wang2025kvcache}. Each step replays one offloaded decode layer ($19{,}200$ queried 4\,KiB blocks/layer, $T_{\ell-1}^{\mathrm{layer}} = 1{,}500\,\mu$s, \texttt{a2a} $= 100\,\mu$s), reporting single-layer metrics ($\mu$s/layer) unified with \cref{sec:eval_e2e,sec:eval_breakdown,sec:eval_ablation}:
+\begin{itemize}[leftmargin=1.5em,itemsep=1.5pt,topsep=2pt]
+    \item \textbf{Zero Extra GPU Planning Cost (\cref{fig:eval_radix}(a)):} Upgrading from CPU LRU to \texttt{RadixTree} keeps GPU \texttt{Plan} latency decoupled at $7.2$--$7.9\,\mu$s/layer ($7.3$--$7.4\,\mu$s/layer with pinning, vs.\ $22.2$--$22.4\,\mu$s/layer in MFlashKV \texttt{PureLRU}), while background CPU maintenance ($237$--$359\,\mu$s/layer across $44$--$186$ sessions) finishes $4.2$--$6.3\times$ faster than the $1{,}500\,\mu$s compute window.
+    \item \textbf{Higher Shared-Prefix Hit Rate and Fewer SSD Misses (\cref{fig:eval_radix}(b)):} Even unpinned (\texttt{lock\_ref} $= 0$), \texttt{RadixTree} ancestor recency propagation lifts hit rates from $84.7$--$86.1\%$ (LRU) to $87.2$--$88.2\%$ ($14.6$--$18.0\%$ fewer misses, $2{,}273$--$2{,}458$ misses/layer). Enabling SGLang active-session pinning (\texttt{lock\_ref} $> 0$) across inter-turn pauses lifts hit rates by $3$--$4\%$ to $88.7$--$89.0\%$, cutting physical SSD misses by $21.4$--$26.2\%$ ($2{,}111$--$2{,}170$ misses/layer).
+    \item \textbf{Lower Exposed and End-to-End Per-Layer Latency (\cref{fig:eval_radix}(c,d)):} Pulling typical-layer flash reads inside compute reduces P50 $T_{\mathrm{exposed}}$ from $296$--$309\,\mu$s/layer (MFlashKV) and $197$--$225\,\mu$s/layer (CPU LRU) to $\sim$0.9\,$\mu$s/layer ($329$--$359\times$ lower). Across all steps including multi-turn bursts, mean $T_{\mathrm{exposed}}$ drops $13.1$--$19.9\times$ ($341$--$606\to 17.1$--$37.7\,\mu$s/layer), cutting mean end-to-end per-layer latency by $17.6$--$27.3\%$ ($1{,}841$--$2{,}106\to 1{,}517$--$1{,}538\,\mu$s/layer).
+\end{itemize}
+
+\FloatBarrier
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Sparse Attention and Hierarchical KV Offloading.}
+Post-hoc sparse attention methods, such as StreamingLLM~\citep{xiao2024streamingllm}, H2O~\citep{zhang2023h2o}, Quest~\citep{tang2024quest}, InfiniGen~\citep{lee2024infinigen}, and ShadowKV~\citep{sun2025shadowkv}, approximate attention weights at inference time, whereas natively trained block-sparse architectures (NSA~\citep{yuan2025nsa}, MoBA~\citep{lu2025moba}, DeepSeek-V3.2/V4~\citep{liu2025deepseekv32,deepseek2026v4}, and MiniMax Sparse Attention~\citep{lai2026minimax,lai2026msa2}) maintain long-context retrieval fidelity at million-token scale. Dense prefix-caching systems (vLLM~\citep{kwon2023vllm}, SGLang/HiCache~\citep{zheng2024sglang,xie2025hicache}, Splitwise~\citep{patel2024splitwise}, DistServe~\citep{zhong2024distserve}, Mooncake~\citep{qin2025mooncake}, LMCache~\citep{liu2025lmcache}, Strata~\citep{xie2026strata}, and Tutti~\citep{qiu2026tutti}) transfer coarse contiguous chunks across DRAM and SSDs. For dynamic sparse attention, HiSparse~\citep{xie2026hisparse} and ECHO~\citep{liu2026echo} retain full histories in costly host DRAM, whereas SolidAttention~\citep{zheng2026solidattention}, Janus~\citep{he2026janus}, and MFlashKV~\citep{xu2026mflashkv} offload cold KV blocks to NVMe SSDs behind step reuse, speculative two-pass reads, or two-layer lookahead prefetching. Unlike GPU-initiated stacks~\citep{xu2026mflashkv} that embed drivers and cache eviction in GPU kernels, \sys{} partitions KV offloading by hardware affinity to hide protocol control, CQE harvesting, and HBM copies behind layer compute.
+
+\paragraph{GPU--Storage I/O Architectures.}
+GPUDirect Storage~\citep{nvidia2025gds} invokes OS filesystem calls on submission, preventing CUDA Graph capture. GPU-initiated storage frameworks---BaM~\citep{qureshi2023bam}, GoFS~\citep{li2025gofs}, AGILE~\citep{yang2025agile}, and GNoF~\citep{tian2026gnof}---embed NVMe SQ/CQ protocol handling inside GPU kernels, creating a fundamental tension between in-compute GPU spin-polling overhead and deferred CQE harvesting plus staging-buffer copies. CoPilotIO~\citep{chen2026copilotio} offloads local CQ polling to host threads via barrier wakeups; \sys{} goes further by co-designing user-space local/RDMA CPU storage control, compact release--acquire GPU--CPU queues, asynchronous CPU-side cold-slot tracking with epoch-guarded lazy eviction, and in-compute asynchronous bulk-copy streaming (e.g., Hopper TMA) inside a single captured CUDA Graph.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Pushing the entire KV-cache offloading stack onto GPU SMs is neither necessary nor optimal. Low-latency sparse KV offloading benefits instead from keeping control-heavy storage I/O and eviction maintenance on the host CPU while leaving parallel tensor compute, HBM block-table lookups, and bulk DMA to the GPU. Through \sys{}---combining a user-space CPU storage poller behind a compact GPU--CPU queue, asynchronous CPU-side eviction maintenance, and an active CPU SSD proxy that pipelines contiguous bulk RDMA and HBM copies behind compute---we show that this cooperative control/data-path separation outperforms all-GPU offloading, eliminating in-GPU driver complexity while cutting end-to-end layer latency by up to $9.8\%$ locally ($21.5$--$33.8\%$ over remote RoCEv2 SSDs) and exposed KV-read overhead by $94.2$--$98.5\%$ locally and $99.2$--$99.7\%$ remotely.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,224 @@
+#pragma once
+#include "pending_reads.hpp"
+#include "rdma.muh"
+
+namespace mflashkv::musa {
+using namespace detail;
+namespace {
+__device__ bool pages(DeviceLink& d, bool write, const IoRequest* req, uint32_t first, uint32_t n, uint8_t flags) {
+    return enqueue(d, write, d.data.addr + uint64_t(first) * kBlockBytes, d.data.rkey, flags, n, kBlockBytes,
+                    req + first);
+}
+// All lanes. Returns false only for a request outside the link's block range.
+__device__ bool issue_wave(DeviceLink& d, const IoRequest* req, IoStatus* out, unsigned remaining) {
+    const uint32_t lane = threadIdx.x;
+    const unsigned n = nvme::wave_size(remaining, d.depth);
+    if (leader())
+        sh.word = 0;
+    __syncthreads();
+    for (unsigned i = lane; i < n; i += kLanes)
+        if (req[i].block_id >= d.blocks)
+            sh.word = 1;
+    __syncthreads();
+    if (sh.word)
+        return false;
+    if (leader()) {
+        d.base = d.cid; // SQEs are staged at d.base's CID; SQ writes split at the NVMe ring wrap
+        d.cid = nvme::advance_cid(d.cid, n);
+    }
+    __syncthreads();
+    auto& s = *d.local;
+    for (unsigned i = lane; i < n; i += kLanes) {
+        out[i] = {IoCode::Pending};
+        s.seen[i] = 0;
+        nvme::fill_rw(s.cmd[i], d.op == Operation::Write ? nvme::kWrite : nvme::kRead, nvme::advance_cid(d.base, i),
+                      d.nsid, d.dma[i], d.first + req[i].block_id, d.lbas);
+    }
+    __threadfence_system();
+    __syncthreads();
+    if (leader()) {
+        d.polls = d.max_polls;
+        d.count = n;
+        d.statistics.batches++;
+        d.statistics.nvme_submitted += n;
+    }
+    if (d.op == Operation::Write)
+        // Coalesce consecutive pages with one key; scattered pages become one multi-SGE WQE.
+        for (unsigned g = 0; g < n;) {
+            uint32_t m = 1;
+            while (m < kMaxSge && g + m < n && req[g + m].lkey == req[g].lkey)
+                ++m;
+            if (!pages(d, true, req, g, m, 0))
+                return false;
+            g += m;
+        }
+    // SQ writes split at the NVMe ring wrap.
+    const unsigned part = d.depth - d.tail < n ? d.depth - d.tail : n;
+    if (!enqueue_one(d, true, d.sq, d.tail * 64, s.cmd, d.key, part * 64, 0))
+        return false;
+    if (part < n && !enqueue_one(d, true, d.sq, 0, s.cmd + part, d.key, (n - part) * 64, 0))
+        return false;
+    if (leader()) {
+        d.tail = nvme::ring_advance(d.tail, n, d.depth);
+        s.sq_tail = d.tail;
+        __threadfence_system();
+    }
+    __syncthreads();
+    // Ordering read of the last SQE, then the fenced remote SSD SQ-tail doorbell.
+    if (!enqueue_one(d, false, d.sq, ((d.tail + d.depth - 1) % d.depth) * 64, &s.scratch, d.key, 4, 0))
+        return false;
+    if (!enqueue_one(d, true, d.sqdb, 0, &s.sq_tail, d.key, 4, 0x80))
+        return false;
+    if (leader()) {
+        ring(d, false); // the first completion read retires this chain
+        d.statistics.sq_doorbells++;
+    }
+    return true;
+}
+// All lanes. Signal the CQ-head acknowledgement at the end of the batch;
+// otherwise the next wave's first snapshot retires it.
+// s.seen[slot] bits: 1 a successful CQE arrived, 2 its speculative fetch completed with the snapshot.
+__device__ bool finish_wave(DeviceLink& d, const IoRequest* req, IoStatus* out, PendingReads& pending,
+                            bool& nvme_error, bool final) {
+    auto& s = *d.local;
+    const bool read = d.op == Operation::Read, fused = d.policy == ReadPolicy::Fused && read;
+    bool progress = true;
+    for (unsigned done = 0; done < d.count;) {
+        // One bounded snapshot of the live window, in at most two pieces at wrap.
+        const unsigned rem = d.count - done, a = d.depth - d.head < rem ? d.depth - d.head : rem, b = rem - a;
+        unsigned speculated = 0;
+        if (leader()) {
+            d.statistics.cq_reads++;
+            // Fused speculates on the pages that follow the consumed prefix, on
+            // the wave's first snapshot and after one that made progress.
+            if (fused && (progress || !done)) {
+                speculated = rem < kFusedWindow ? rem : kFusedWindow;
+                for (unsigned g = done; g < done + speculated; ++g)
+                    s.seen[g] |= 2;
+            }
+            sh.count = speculated;
+        }
+        __syncthreads();
+        speculated = sh.count; // every lane builds the WQEs
+        // Fused: the candidate pages follow the snapshot in one submission. A
+        // target publishes completions after it filled the slots, and the fence
+        // on the first page WQE keeps it behind the snapshot read.
+        if (!enqueue_one(d, false, d.cq, d.head * 16, s.cqe, d.key, a * 16, speculated || b ? uint8_t(0) : uint8_t(0x80)))
+            return false;
+        if (b && !enqueue_one(d, false, d.cq, 0, s.cqe + a, d.key, b * 16, speculated ? uint8_t(0) : uint8_t(0x80)))
+            return false;
+        if (speculated)
+            for (unsigned g = done; g < done + speculated;) {
+                const unsigned m = done + speculated - g < kMaxSge ? done + speculated - g : kMaxSge;
+                if (!pages(d, false, req, g, m, g == done ? uint8_t(0x80) : uint8_t(0)))
+                    return false;
+                if (leader())
+                    d.statistics.data_reads += m;
+                g += m;
+            }
+        if (!flush(d))
+            return false;
+        // This completion covers fallback reads from the preceding snapshot
+        // (or wave), and any fused reads posted with this snapshot.
+        if (leader())
+            pending.settle(IoCode::Success);
+        // Consume only the phase-valid prefix of the snapshot.
+        unsigned prefix = 0;
+        if (leader()) {
+            auto* status = reinterpret_cast<volatile uint16_t*>(&s.cqe) + 7; // status of each 16-byte CQE
+            for (; prefix < rem; ++prefix)
+                // Entries of the second piece are on their next pass over the ring and carry the opposite phase.
+                if ((status[prefix * 8] & 1) != (d.phase ^ uint32_t(b && prefix >= a)))
+                    break;
+            sh.extra = 0;
+            for (unsigned k = 0; k < prefix && sh.extra != 2; ++k) {
+                const auto* c = reinterpret_cast<const volatile nvme::Completion*>(&s.cqe[k]);
+                const unsigned st = c->status, i = nvme::cid_slot(c->cid, d.base);
+                // A duplicate or foreign CID, another queue or a bad head poisons the link.
+                if (i >= d.count || c->sq_id != d.qid || c->sq_head >= d.depth || (s.seen[i] & 1) ||
+                    out[i].code != IoCode::Pending) {
+                    if (leader())
+                        printf("mflashkv: invalid NVMe completion qid=%x cid=%x head=%x slot=%u depth=%u\n",
+                               unsigned(c->sq_id), unsigned(c->cid), unsigned(c->sq_head), i, d.depth);
+                    sh.extra = 2;
+                } else if (st >> 1) {
+                    out[i] = {IoCode::NvmeError, uint8_t((st >> 9) & 7), uint8_t(st >> 1)};
+                    sh.extra = 1;
+                } else
+                    s.seen[i] |= 1;
+            }
+            if (prefix >= a && a == d.depth - d.head) // the consumed prefix reached the ring end
+                d.phase ^= 1;
+            d.head = (d.head + prefix) % d.depth;
+            progress = prefix != 0;
+            sh.word = sh.extra == 2 ? 0 : prefix + 1;
+        }
+        __syncthreads();
+        if (!sh.word)
+            return false;
+        prefix = sh.word - 1;
+        nvme_error = nvme_error || sh.extra == 1;
+        if (!prefix) {
+            if (leader()) // a speculated page whose CQE has not arrived is fetched again later
+                for (unsigned g = done; g < done + speculated; ++g)
+                    if (s.seen[g] == 2)
+                        s.seen[g] = 0;
+            __syncthreads();
+            continue; // nothing published yet; take another snapshot
+        }
+        if (leader()) {
+            // Fused reads were covered by the snapshot completion; writes
+            // need only their successful NVMe CQE.
+            for (unsigned g = 0; g < d.count; ++g) {
+                if (s.seen[g] == 3 || (!read && s.seen[g] == 1)) {
+                    out[g] = {IoCode::Success};
+                    s.seen[g] = 0;
+                } else if (s.seen[g] == 2)
+                    s.seen[g] = 0; // speculated, but its CQE has not arrived
+            }
+        }
+        __syncthreads();
+        // Fetch seen slots that Fused did not cover; consecutive slots share one WQE.
+        for (unsigned g = 0; read && g < d.count;) {
+            if ((s.seen[g] & 3) != 1) {
+                ++g;
+                continue;
+            }
+            uint32_t m = 1;
+            while (m < kMaxSge && g + m < d.count && (s.seen[g + m] & 3) == 1)
+                ++m;
+            if (!pages(d, false, req, g, m, 0))
+                return false;
+            if (leader()) {
+                pending.results = out;
+                for (uint32_t t = 0; t < m; ++t) {
+                    s.seen[g + t] = 0;
+                    pending.slots[pending.count++] = g + t;
+                }
+                d.statistics.data_reads += m;
+            }
+            __syncthreads();
+            g += m;
+        }
+        done += prefix;
+        __syncthreads();
+    }
+    final = final || nvme_error;
+    if (leader())
+        s.cq_head = d.head;
+    // Fenced: the acknowledgement that frees the target's slots, and the
+    // completion that publishes Success, both wait for every page read before them.
+    if (!enqueue_one(d, true, d.cqdb, 0, &s.cq_head, d.key, 4, final ? uint8_t(0x88) : uint8_t(0x80)))
+        return false;
+    if (leader()) {
+        ring(d, final);
+        ++d.statistics.cq_doorbells;
+    }
+    if (!final)
+        return true; // the next wave's first completion confirms this wave
+    const bool ok = wait(d);
+    if (leader() && ok)
+        pending.settle(IoCode::Success);
+    return ok;
+}} // namespace
+} // namespace mflashkv::musa

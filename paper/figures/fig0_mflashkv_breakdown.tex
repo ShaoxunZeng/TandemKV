@@ -1,0 +1,290 @@
+% Section 2 Figure 1: Architecture & Multi-Stream Schedule of GPU-Initiated KV Offloading
+% Native 1:1 width (16.60 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}[
+    x=1cm, y=1cm,
+    font=\sffamily,
+    >=Latex,
+    domainbox/.style={draw=black!65, line width=0.58pt, rounded corners=1.4pt, fill=black!2},
+    subbox/.style={draw=black!55, line width=0.48pt, rounded corners=1.0pt, fill=white},
+    ctrlbox/.style={draw=cFused!75!black, line width=0.55pt, rounded corners=1.0pt, fill=cFused!6},
+    membox/.style={draw=cOrig!75!black, line width=0.55pt, rounded corners=1.0pt, fill=cOrig!5},
+    ssdbox/.style={draw=black!60, line width=0.52pt, rounded corners=1.0pt, fill=cOurs!8},
+    ctrlpath/.style={->, line width=0.80pt, densely dashed, draw=cFused!82!black},
+    datapath/.style={->, line width=1.10pt, draw=cOrig!88!black},
+    numtag/.style={circle, fill=black!80, text=white, inner sep=0.8pt, minimum size=11.5pt, font=\sffamily\fontsize{7.8}{8.2}\selectfont\bfseries},
+    barblk/.style={line width=0.48pt, rounded corners=0.8pt},
+    simblk/.style={line width=0.48pt, rounded corners=0.8pt, fill=black!11, draw=black!48},
+    a2ablk/.style={
+        draw=cOurs!78!black, line width=0.48pt, rounded corners=0.65pt, fill=cOurs!12,
+        path picture={
+            \foreach \sh in {-0.8,-0.62,...,1.4} {
+                \draw[cOurs!72!black, line width=0.35pt]
+                    ([xshift=\sh cm]path picture bounding box.south west) --
+                    ([xshift=\sh cm+0.42cm]path picture bounding box.north west);
+            }
+        }
+    }
+]
+\useasboundingbox (0.00, -0.02) rectangle (16.60, 11.38);
+
+% =========================================================================================
+% (a) TOP PANEL: GPU-INITIATED (ALL-GPU) ARCHITECTURE (x: 0.00 .. 16.60, y: 6.08 .. 11.36)
+% =========================================================================================
+\draw[draw=black!42, line width=0.5pt] (0.00, 6.08) rectangle (16.60, 11.36);
+\node[anchor=north, inner sep=0pt, font=\fontsize{9.5}{10.5}\selectfont\bfseries, text=black!90]
+    at (8.30, 5.96) {(a) GPU-Initiated (All-GPU) KV Offloading Architecture};
+
+% ---------------- Serving GPU Domain (x: 0.16 .. 8.08, y: 6.50 .. 11.20) ----------------
+\draw[domainbox] (0.16, 6.50) rectangle (8.08, 11.20);
+\node[anchor=north west, font=\fontsize{9.2}{9.8}\selectfont\bfseries, text=black!88]
+    at (0.30, 11.12) {Serving GPU};
+\node[anchor=north east, font=\fontsize{8.0}{8.6}\selectfont, text=black!65]
+    at (7.94, 11.10) {Compute + KV Streams};
+
+% GPU SMs Group (y: 8.32 .. 10.66)
+\draw[draw=black!40, line width=0.42pt, fill=white] (0.30, 8.32) rectangle (7.94, 10.66);
+\node[anchor=north west, font=\fontsize{8.2}{8.8}\selectfont\bfseries, text=black!75]
+    at (0.40, 10.60) {GPU SMs};
+
+% Step 3: Layer Compute (y: 9.78 .. 10.24)
+\draw[draw=black!48, line width=0.45pt, fill=black!9, rounded corners=0.9pt] (0.42, 9.78) rectangle (7.82, 10.24);
+\node[numtag] at (0.72, 10.01) {3};
+\node[anchor=west, font=\fontsize{8.5}{9.0}\selectfont\bfseries, text=black!88]
+    at (1.02, 10.01) {Attn \& MoE Kernels};
+\node[anchor=east, font=\fontsize{8.0}{8.5}\selectfont, text=black!68]
+    at (7.68, 10.01) {Layer $\ell-1$ compute};
+
+% GPU Cache Planner (left: x: 0.42 .. 3.92, y: 8.42 .. 9.66)
+\draw[ctrlbox, draw=cPlan!75!black, fill=cPlan!6] (0.42, 8.42) rectangle (3.92, 9.66);
+\node[font=\fontsize{8.4}{8.9}\selectfont\bfseries, text=black!88] at (2.17, 9.45) {Cache Planner};
+\draw[draw=black!45, line width=0.38pt, fill=white, rounded corners=0.6pt] (0.56, 8.86) rectangle (3.78, 9.22);
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!84] at (2.17, 9.04) {\texttt{PureLRU} (256-slot)};
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!72] at (2.17, 8.62) {Hit/miss + evict};
+
+% GPU I/O Driver (right: x: 4.08 .. 7.82, y: 8.42 .. 9.66)
+\draw[ctrlbox] (4.08, 8.42) rectangle (7.82, 9.66);
+\node[font=\fontsize{8.4}{8.9}\selectfont\bfseries, text=black!88] at (5.95, 9.45) {GPU I/O Driver};
+\draw[subbox] (4.20, 8.94) rectangle (7.70, 9.28);
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!86] at (5.95, 9.11) {\textbf{\texttt{Issue}:} 64\,B SQE + \texttt{sqdb}};
+\draw[subbox] (4.20, 8.50) rectangle (7.70, 8.86);
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!86] at (5.95, 8.68) {\textbf{\texttt{Finish}:} CQE + Copy};
+
+% GPU HBM Group (y: 6.60 .. 7.98)
+\draw[draw=black!40, line width=0.42pt, fill=white] (0.30, 6.60) rectangle (7.94, 7.98);
+\node[anchor=north east, font=\fontsize{8.2}{8.8}\selectfont\bfseries, text=black!75]
+    at (7.84, 7.92) {GPU HBM};
+
+\draw[membox, draw=cPlan!70!black, fill=cPlan!5] (0.42, 6.70) rectangle (3.92, 7.56);
+\node[font=\fontsize{8.2}{8.7}\selectfont\bfseries, text=black!88] at (2.17, 7.34) {Addr \& LRU Table};
+\node[font=\fontsize{7.8}{8.2}\selectfont, text=black!76] at (2.17, 6.96) {\texttt{int2 directory[]}};
+
+\draw[membox] (4.08, 6.70) rectangle (7.82, 7.56);
+\node[anchor=west, font=\fontsize{8.2}{8.7}\selectfont\bfseries, text=black!88] at (4.18, 7.34) {HBM KV Pool};
+\foreach \c/\fc in {0/black!9, 1/cOrig!26, 2/black!9, 3/cOrig!26} {
+    \draw[draw=black!50, line width=0.35pt, fill=\fc] (6.16+\c*0.39, 7.20) rectangle ++(0.33, 0.28);
+}
+\node[font=\fontsize{7.7}{8.1}\selectfont, text=black!72] at (5.95, 6.94) {Scattered 4\,KiB KV slots};
+
+% ---------------- Fabric Boundary (x = 9.08) ----------------
+\draw[black!45, densely dashed, line width=0.6pt] (9.08, 6.50) -- (9.08, 11.20);
+\node[fill=white, inner xsep=2.5pt, inner ysep=1.2pt, font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!72]
+    at (9.08, 10.82) {PCIe / RoCEv2};
+
+% ---------------- Host / Storage Node Domain (x: 10.08 .. 16.44, y: 6.50 .. 11.20) ----------------
+\draw[domainbox] (10.08, 6.50) rectangle (16.44, 11.20);
+\node[anchor=north west, font=\fontsize{9.2}{9.8}\selectfont\bfseries, text=black!88]
+    at (10.22, 11.12) {Host / Storage Node};
+
+\draw[draw=black!45, densely dashed, line width=0.45pt, fill=black!5, rounded corners=0.9pt]
+    (10.24, 10.16) rectangle (16.28, 10.66);
+\node[font=\fontsize{8.2}{8.7}\selectfont\bfseries, text=black!70] at (13.26, 10.41) {Host / Storage CPU \normalfont\textcolor{black!62}{(Idle on I/O path)}};
+
+\draw[draw=black!42, line width=0.42pt, fill=white] (10.24, 7.56) rectangle (16.28, 10.04);
+\node[anchor=north west, font=\fontsize{8.2}{8.8}\selectfont\bfseries, text=black!75]
+    at (10.34, 9.98) {Host DRAM};
+
+\draw[subbox, fill=cIssue!8, draw=black!52] (10.38, 9.16) rectangle (16.14, 9.60);
+\node[anchor=west, font=\fontsize{8.2}{8.6}\selectfont\bfseries, text=black!88] at (10.50, 9.38) {NVMe SQ (64\,B)};
+\node[anchor=east, font=\fontsize{8.0}{8.4}\selectfont, text=black!70] at (16.02, 9.38) {SQ ring + \texttt{sqdb}};
+
+\draw[subbox, fill=cFused!6, draw=black!52] (10.38, 8.60) rectangle (16.14, 9.04);
+\node[anchor=west, font=\fontsize{8.2}{8.6}\selectfont\bfseries, text=black!88] at (10.50, 8.82) {NVMe CQ (16\,B)};
+\node[anchor=east, font=\fontsize{8.0}{8.4}\selectfont, text=black!70] at (16.02, 8.82) {CQ ring + \texttt{cqdb}};
+
+\draw[membox] (10.38, 7.68) rectangle (16.14, 8.48);
+\node[anchor=west, font=\fontsize{8.2}{8.6}\selectfont\bfseries, text=black!88] at (10.50, 8.26) {Contiguous KV Staging Buffer};
+\foreach \i in {0,1,2,3} {
+    \draw[draw=black!50, line width=0.35pt, fill=cOrig!18] (10.52+\i*1.38, 7.78) rectangle ++(1.22, 0.32);
+    \node[font=\fontsize{7.8}{8.2}\selectfont, text=black!84] at (11.13+\i*1.38, 7.94) {4\,KiB};
+}
+
+\draw[ssdbox] (10.24, 6.62) rectangle (16.28, 7.18);
+\node[font=\fontsize{8.4}{8.9}\selectfont\bfseries, text=black!88] at (13.26, 6.90) {NVMe SSDs \normalfont\textcolor{black!72}{(4\,KiB KV blocks)}};
+
+% Step Arrows (1..5)
+\draw[<->, line width=0.80pt, densely dashed, draw=cPlan!85!black] (2.17, 8.42) -- (2.17, 7.56);
+\node[numtag, fill=cPlan!85!black] at (2.17, 8.08) {1};
+
+\draw[ctrlpath, draw=cIssue!85!black] (7.70, 9.12) -- (10.38, 9.38);
+\node[numtag, fill=cIssue!85!black] at (9.08, 9.26) {2};
+
+\draw[datapath, draw=cOurs!82!black] (12.26, 7.18) -- (12.26, 7.68);
+\draw[ctrlpath, draw=cOurs!82!black] (15.65, 7.18) -- (15.65, 8.60);
+\node[numtag] at (12.26, 7.42) {3};
+
+\draw[ctrlpath] (10.38, 8.78) -- (7.70, 8.68);
+\node[numtag, fill=cFused!85!black] at (9.08, 8.73) {4};
+
+\draw[datapath] (10.38, 8.00) -- (9.08, 8.00) -- (9.08, 7.12) -- (7.82, 7.12);
+\node[numtag, fill=cOrig!85!black] at (9.08, 7.56) {5};
+
+% Legend strip inside bottom of (a) (y = 6.28)
+\draw[ctrlpath] (2.00, 6.28) -- (2.80, 6.28);
+\node[anchor=west, font=\fontsize{8.2}{8.6}\selectfont, text=black!82] at (2.92, 6.28) {Control / doorbell (Steps 1, 2, 4)};
+\draw[datapath] (9.10, 6.28) -- (9.90, 6.28);
+\node[anchor=west, font=\fontsize{8.2}{8.6}\selectfont, text=black!82] at (10.02, 6.28) {4\,KiB KV payload (Steps 3, 5)};
+
+
+% =========================================================================================
+% (b) BOTTOM PANEL: MULTI-STREAM LOOKAHEAD SCHEDULE (x: 0.00 .. 16.60, y: 0.42 .. 5.42)
+% =========================================================================================
+\draw[draw=black!42, line width=0.5pt] (0.00, 0.36) rectangle (16.60, 5.42);
+\node[anchor=north, inner sep=0pt, font=\fontsize{9.5}{10.5}\selectfont\bfseries, text=black!90]
+    at (8.30, 0.24) {(b) Multi-Stream Lookahead Schedule ($1{,}845$ Misses $= 7.21\,$MiB, $T_{\ell-1}^{\mathrm{layer}} = 1.5\,$ms)};
+
+% Top legend strip inside (b) (y: 4.98 .. 5.42)
+\draw[black!22, line width=0.4pt] (0.00, 4.98) -- (16.60, 4.98);
+
+\filldraw[simblk] (0.18, 5.10) rectangle (0.48, 5.30);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont, text=black!84] at (0.56, 5.20) {Layer (sim.)};
+
+\draw[black!30, line width=0.4pt] (2.52, 5.05) -- (2.52, 5.35);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=black!88] at (2.64, 5.20) {Measured:};
+
+\draw[a2ablk] (4.42, 5.10) rectangle (4.72, 5.30);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont, text=black!86] at (4.80, 5.20) {\texttt{a2a} ($100\,\mu$s)};
+
+\filldraw[barblk, fill=cPlan!74, draw=cPlan!88!black] (7.14, 5.10) rectangle (7.44, 5.30);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont, text=black!86] at (7.52, 5.20) {1 Plan};
+
+\filldraw[barblk, fill=cIssue!78, draw=cIssue!88!black] (8.94, 5.10) rectangle (9.24, 5.30);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont, text=black!86] at (9.32, 5.20) {2 Issue};
+
+\filldraw[barblk, fill=cFused!74, draw=cFused!88!black] (10.88, 5.10) rectangle (11.18, 5.30);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont, text=black!86] at (11.26, 5.20) {4 CQE};
+
+\filldraw[barblk, fill=cOrig!74, draw=cOrig!88!black] (12.66, 5.10) rectangle (12.96, 5.30);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont, text=black!86] at (13.04, 5.20) {5 Copy};
+
+\filldraw[barblk, fill=cFused!15, draw=cFused!85!black, densely dashed] (14.48, 5.10) rectangle (14.78, 5.30);
+\node[anchor=west, font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=cFused!88!black] at (14.86, 5.20) {Exposed};
+
+% ---------------- Layer Span Brackets at Top ----------------
+\draw[black!62, line width=0.48pt] (2.46, 4.54) -- (2.46, 4.64) -- (6.36, 4.64) -- (6.36, 4.54);
+\node[font=\fontsize{8.5}{9.0}\selectfont\bfseries, text=black!84] at (4.41, 4.80) {Layer $\ell-2$};
+
+\draw[black!62, line width=0.48pt] (6.42, 4.54) -- (6.42, 4.64) -- (12.94, 4.64) -- (12.94, 4.54);
+\node[font=\fontsize{8.5}{9.0}\selectfont\bfseries, text=black!88] at (9.68, 4.80) {Layer $\ell-1$ ($1{,}500\,\mu\mathrm{s}$)};
+
+\draw[black!62, line width=0.48pt] (13.00, 4.54) -- (13.00, 4.64) -- (16.40, 4.64) -- (16.40, 4.54);
+\node[font=\fontsize{8.5}{9.0}\selectfont\bfseries, text=black!84] at (14.70, 4.80) {Layer $\ell$};
+
+% Vertical alignment guide lines: Layer l-1 start (6.40), trailing a2a start (12.40), Layer l-1 end (12.96)
+\draw[black!22, densely dashed, line width=0.45pt] (6.40, 0.88) -- (6.40, 4.48);
+\draw[black!28, densely dashed, line width=0.45pt] (12.40, 0.88) -- (12.40, 4.48);
+\draw[black!55, densely dashed, line width=0.52pt] (12.96, 0.88) -- (12.96, 4.48);
+
+% ---------------- ROW 1: Main path (y: 4.02 .. 4.44) ----------------
+\node[anchor=west, font=\fontsize{8.8}{9.3}\selectfont\bfseries, text=black!88] at (0.18, 4.23) {Main path};
+
+\filldraw[simblk] (2.46, 4.02) rectangle (3.62, 4.44);
+\node[font=\fontsize{8.2}{8.6}\selectfont, text=black!78] at (3.04, 4.23) {Attn};
+\draw[a2ablk] (3.62, 4.02) rectangle (4.06, 4.44);
+\filldraw[simblk] (4.06, 4.02) rectangle (5.96, 4.44);
+\node[font=\fontsize{8.2}{8.6}\selectfont, text=black!78] at (5.01, 4.23) {MoE};
+\draw[a2ablk] (5.96, 4.02) rectangle (6.40, 4.44);
+
+\filldraw[simblk] (6.40, 4.02) rectangle (8.46, 4.44);
+\node[font=\fontsize{8.4}{8.8}\selectfont, text=black!84] at (7.43, 4.23) {Attn};
+\draw[a2ablk] (8.46, 4.02) rectangle (8.94, 4.44);
+\filldraw[simblk] (8.94, 4.02) rectangle (12.40, 4.44);
+\node[font=\fontsize{8.4}{8.8}\selectfont, text=black!84] at (10.67, 4.23) {MoE};
+\draw[a2ablk] (12.40, 4.02) rectangle (12.96, 4.44);
+
+\filldraw[barblk, fill=cFused!14, draw=cFused!80!black, densely dashed] (12.96, 4.02) rectangle (14.24, 4.44);
+\node[font=\fontsize{8.2}{8.6}\selectfont\bfseries, text=cFused!88!black] at (13.60, 4.23) {Stall};
+\filldraw[simblk, line width=0.68pt, draw=black!78] (14.24, 4.02) rectangle (15.62, 4.44);
+\node[font=\fontsize{8.4}{8.8}\selectfont\bfseries, text=black!88] at (14.93, 4.23) {Attn $\ell$};
+\draw[a2ablk] (15.62, 4.02) rectangle (15.98, 4.44);
+\filldraw[simblk] (15.98, 4.02) rectangle (16.40, 4.44);
+
+% ---------------- ROW 2: Selection stream (y: 3.38 .. 3.80) ----------------
+\node[anchor=west, font=\fontsize{8.8}{9.3}\selectfont\bfseries, text=cPlan!88!black] at (0.18, 3.59) {Selection};
+
+\fill[black!72] (3.62, 4.02) circle (1.4pt);
+\draw[->, line width=0.68pt, densely dashed, draw=black!70] (3.62, 4.00) -- (3.62, 3.80);
+
+\filldraw[simblk] (3.62, 3.38) rectangle (5.76, 3.80);
+\node[font=\fontsize{8.2}{8.6}\selectfont, text=black!82] at (4.69, 3.59) {Indexer $\ell$};
+
+\filldraw[barblk, fill=cPlan!76, draw=cPlan!92!black] (5.76, 3.38) rectangle (6.40, 3.80);
+\node[font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=white] at (6.08, 3.59) {21};
+
+\node[anchor=west, font=\fontsize{8.2}{8.6}\selectfont\bfseries, text=cPlan!90!black]
+    at (6.54, 3.59) {Plan: $21.3\,\mu$s};
+
+\draw[barblk, draw=black!28, fill=black!4] (8.94, 3.40) rectangle (11.10, 3.78);
+\node[font=\fontsize{8.0}{8.4}\selectfont, text=black!48] at (10.02, 3.59) {Indexer $\ell+1$};
+
+\draw[black!18, line width=0.38pt] (0.18, 3.24) -- (16.42, 3.24);
+
+% ---------------- ROW 3: KV fetch — Local PCIe SSDs (y: 2.16 .. 3.16) ----------------
+\node[anchor=west, font=\fontsize{8.6}{9.1}\selectfont\bfseries, text=cOurs!88!black]
+    at (0.18, 3.00) {KV fetch (Local PCIe)};
+\node[anchor=east, font=\fontsize{8.0}{8.4}\selectfont, text=black!84]
+    at (12.28, 3.00) {Issue: $16.1\,\mu$s \;|\; SSD: $\sim$1{,}005\,$\mu$s \;|\; CQE: $28.4\,\mu$s \;|\; Copy: $158.5\,\mu$s};
+
+\draw[->, line width=0.65pt, draw=cPlan!85!black] (6.24, 3.38) -- (6.24, 2.62) -- (6.40, 2.62);
+
+\filldraw[barblk, fill=cIssue!80, draw=cIssue!90!black] (6.40, 2.42) rectangle (6.94, 2.82);
+\node[font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=black!88] at (6.67, 2.62) {16};
+
+\draw[line width=0.95pt, dashed, draw=cOurs!82!black] (6.94, 2.62) -- (12.40, 2.62);
+
+\filldraw[barblk, fill=cFused!76, draw=cFused!90!black] (12.40, 2.42) rectangle (12.64, 2.82);
+\filldraw[barblk, fill=cOrig!76, draw=cOrig!90!black] (12.64, 2.42) rectangle (13.44, 2.82);
+\node[font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=white] at (13.04, 2.62) {187};
+
+\draw[->, line width=0.72pt, draw=cOrig!85!black] (13.44, 2.82) -- (13.44, 4.02);
+\node[anchor=east, font=\fontsize{8.0}{8.4}\selectfont, text=black!82]
+    at (12.28, 2.22) {Unhidden by $100\,\mu$s \texttt{all-to-all}: \textcolor{cFused!88!black}{\textbf{$87.9\,\mu$s exposed}}};
+
+\draw[black!18, line width=0.38pt] (0.18, 2.04) -- (16.42, 2.04);
+
+% ---------------- ROW 4: KV fetch — Remote RoCEv2 SSDs (y: 0.96 .. 1.98) ----------------
+\node[anchor=west, font=\fontsize{8.6}{9.1}\selectfont\bfseries, text=cOrig!88!black]
+    at (0.18, 1.82) {KV fetch (Remote RoCEv2)};
+\node[anchor=east, font=\fontsize{7.9}{8.3}\selectfont, text=black!84]
+    at (12.34, 1.82) {Issue: $18.5\,\mu$s \;|\; SSD: $\sim$1{,}210\,$\mu$s \;|\; CQE: $114\,\mu$s \;|\; Copy: $415\,\mu$s};
+
+\filldraw[barblk, fill=cIssue!80, draw=cIssue!90!black] (6.40, 1.24) rectangle (6.98, 1.64);
+\node[font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=black!88] at (6.69, 1.44) {19};
+
+\draw[line width=0.95pt, dashed, draw=cOurs!82!black] (6.98, 1.44) -- (12.40, 1.44);
+
+\filldraw[barblk, fill=cFused!76, draw=cFused!90!black] (12.40, 1.24) rectangle (12.84, 1.64);
+\filldraw[barblk, fill=cOrig!76, draw=cOrig!90!black] (12.84, 1.24) rectangle (14.24, 1.64);
+\node[font=\fontsize{8.0}{8.4}\selectfont\bfseries, text=white] at (13.54, 1.44) {529};
+
+\draw[->, line width=0.78pt, draw=cFused!88!black] (14.24, 1.64) -- (14.24, 4.02);
+\node[anchor=east, font=\fontsize{8.0}{8.4}\selectfont, text=black!82]
+    at (12.28, 1.04) {Unhidden by $100\,\mu$s \texttt{all-to-all}: \textcolor{cFused!88!black}{\textbf{$430.6\,\mu$s exposed}}};
+
+% Bottom window annotations
+\draw[black!55, line width=0.45pt] (3.62, 0.90) -- (3.62, 0.80) -- (6.36, 0.80) -- (6.36, 0.90);
+\node[font=\fontsize{8.2}{8.6}\selectfont, text=black!80] at (4.99, 0.60) {$T_{\ell-2}^{\mathrm{MoE}}$};
+
+\draw[black!55, line width=0.45pt] (6.42, 0.90) -- (6.42, 0.80) -- (12.94, 0.80) -- (12.94, 0.90);
+\node[font=\fontsize{8.2}{8.6}\selectfont, text=black!82] at (9.68, 0.60) {$T_{\ell-1}^{\mathrm{layer}} = 1{,}500\,\mu\mathrm{s}$};
+
+\end{tikzpicture}

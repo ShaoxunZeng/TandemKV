@@ -1,0 +1,255 @@
+% Section 5.3 Figure: Figure-8-Faithful Multi-Stream Critical-Path Breakdown Contrasting All-GPU vs. TandemKV
+% Exact bounding box [0.00, 18.00] guarantees 100% flush alignment with \textwidth on both left and right edges.
+% Gray blocks = simulated model compute from MFlashKV paper; Colored/Hatched blocks = measured on Hopper H20.
+\begin{tikzpicture}[
+    x=1cm, y=1cm,
+    font=\sffamily,
+    >=Latex,
+    barblk/.style={line width=0.42pt, rounded corners=0.55pt},
+    simblk/.style={line width=0.42pt, rounded corners=0.55pt, fill=black!11, draw=black!48},
+    proxyblk/.style={line width=0.45pt, rounded corners=0.55pt, fill=cOurs!18, draw=cOurs!82!black},
+    idleblk/.style={line width=0.38pt, rounded corners=0.55pt, densely dashed, draw=black!40, fill=black!3},
+    a2ablk/.style={
+        draw=cOurs!78!black, line width=0.45pt, rounded corners=0.55pt, fill=cOurs!12,
+        path picture={
+            \foreach \sh in {-0.6,-0.44,...,1.0} {
+                \draw[cOurs!72!black, line width=0.28pt]
+                    ([xshift=\sh cm]path picture bounding box.south west) --
+                    ([xshift=\sh cm+0.36cm]path picture bounding box.north west);
+            }
+        }
+    }
+]
+\useasboundingbox (0.00, -0.26) rectangle (18.00, 5.76);
+
+% =========================================================================================
+% TOP SHARED LEGEND BAR ACROSS FULL WIDTH (y: 5.42 .. 5.74)
+% =========================================================================================
+\draw[draw=black!36, line width=0.38pt, fill=black!1.5, rounded corners=0.7pt] (0.00, 5.42) rectangle (18.00, 5.74);
+
+\filldraw[simblk] (0.24, 5.51) rectangle (0.45, 5.65);
+\node[anchor=west, font=\fontsize{4.65}{5.0}\selectfont, text=black!84] at (0.50, 5.58) {Layer (simulation)};
+
+\draw[a2ablk] (2.66, 5.51) rectangle (2.87, 5.65);
+\node[anchor=west, font=\fontsize{4.65}{5.0}\selectfont, text=black!86] at (2.92, 5.58) {\textbf{Measured:} \texttt{a2a} ($100\,\mu$s)};
+
+\filldraw[barblk, fill=cPlan!74, draw=cPlan!88!black] (5.38, 5.51) rectangle (5.59, 5.65);
+\node[anchor=west, font=\fontsize{4.65}{5.0}\selectfont, text=black!86] at (5.64, 5.58) {1 Plan};
+
+\filldraw[barblk, fill=cIssue!78, draw=cIssue!88!black] (6.92, 5.51) rectangle (7.13, 5.65);
+\node[anchor=west, font=\fontsize{4.65}{5.0}\selectfont, text=black!86] at (7.18, 5.58) {2 Issue};
+
+\filldraw[barblk, fill=cFused!74, draw=cFused!88!black] (8.56, 5.51) rectangle (8.77, 5.65);
+\node[anchor=west, font=\fontsize{4.65}{5.0}\selectfont, text=black!86] at (8.82, 5.58) {4 CQE Poll};
+
+\filldraw[barblk, fill=cOrig!74, draw=cOrig!88!black] (10.62, 5.51) rectangle (10.83, 5.65);
+\node[anchor=west, font=\fontsize{4.65}{5.0}\selectfont, text=black!86] at (10.88, 5.58) {5 Copy / RDMA};
+
+\filldraw[proxyblk] (13.26, 5.51) rectangle (13.47, 5.65);
+\node[anchor=west, font=\fontsize{4.65}{5.0}\selectfont\bfseries, text=cOurs!90!black] at (13.52, 5.58) {\sys{} In-Compute CPU Proxy + Bulk Copy};
+
+
+% =========================================================================================
+% (a) LEFT PANEL: LOCAL PCIe NVMe SSDs (1,845 Misses = 7.21 MiB, T_{l-1}^{layer} = 1,500 us, a2a = 100 us)
+% Panel x: 0.00 .. 8.82
+% =========================================================================================
+\draw[draw=black!42, line width=0.45pt] (0.00, 0.36) rectangle (8.82, 5.26);
+\node[anchor=north, inner sep=0pt, font=\fontsize{6.3}{6.8}\selectfont\bfseries, text=black!90]
+    at (4.41, 0.14) {(a) Local PCIe SSDs ($7.21\,$MiB, $T_{\ell-1}^{\mathrm{layer}} = 1.5\,$ms, \texttt{a2a} $= 100\,\mu$s)};
+
+\draw[black!22, densely dashed, line width=0.4pt] (1.66, 0.86) -- (1.66, 2.90);
+\draw[black!22, densely dashed, line width=0.4pt] (1.66, 3.38) -- (1.66, 4.78);
+\draw[black!26, densely dashed, line width=0.4pt] (6.22, 0.86) -- (6.22, 2.90);
+\draw[black!26, densely dashed, line width=0.4pt] (6.22, 3.38) -- (6.22, 4.78);
+\draw[black!52, densely dashed, line width=0.45pt] (6.66, 0.86) -- (6.66, 2.90);
+\draw[black!52, densely dashed, line width=0.45pt] (6.66, 3.38) -- (6.66, 4.78);
+
+% ---------------- Top Group in (a): All-GPU Baseline (MFlashKV, Fig. 8 3-Stream) ----------------
+\node[anchor=west, font=\fontsize{5.3}{5.7}\selectfont\bfseries, text=black!86]
+    at (0.14, 5.00) {All-GPU (MFlashKV)};
+\node[anchor=east, inner sep=0pt, font=\fontsize{4.85}{5.25}\selectfont, text=black!84]
+    at (8.68, 5.00) {$T_{\mathrm{step}}^{\mathrm{total}} = 1{,}591.2\,\mu\mathrm{s}$ ($T_{\mathrm{exposed}} = \mathbf{87.9\,\mu\mathrm{s}}$)};
+
+% MFlashKV Main Stream (y: 4.18 .. 4.52)
+\node[anchor=west, font=\fontsize{4.8}{5.2}\selectfont\bfseries, text=black!78] at (0.14, 4.35) {Main};
+\filldraw[simblk] (1.24, 4.18) rectangle (1.66, 4.52);
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!65] at (1.45, 4.35) {$\ell-2$};
+\filldraw[simblk] (1.66, 4.18) rectangle (6.22, 4.52);
+\node[font=\fontsize{4.7}{5.1}\selectfont, text=black!82] at (3.94, 4.35) {Layer $\ell-1$ Attn \& MoE ($1{,}400\,\mu$s)};
+\draw[a2ablk] (6.22, 4.18) rectangle (6.66, 4.52);
+\filldraw[barblk, fill=cFused!15, draw=cFused!82!black, densely dashed] (6.66, 4.18) rectangle (7.06, 4.52);
+\filldraw[simblk] (7.06, 4.18) rectangle (7.74, 4.52);
+\node[font=\fontsize{4.5}{4.8}\selectfont\bfseries, text=black!86] at (7.40, 4.35) {Attn $\ell$};
+
+\draw[cFused!82!black, line width=0.42pt] (6.66, 4.58) -- (6.66, 4.66) -- (7.06, 4.66) -- (7.06, 4.58);
+\node[anchor=west, font=\fontsize{4.5}{4.9}\selectfont\bfseries, text=cFused!88!black] at (6.58, 4.77) {$+87.9\,\mu$s overrun};
+
+% MFlashKV Side Streams + SSD row (y: 3.56 .. 3.92)
+\node[anchor=west, font=\fontsize{4.7}{5.1}\selectfont, text=black!72] at (0.14, 3.74) {KV/SSD};
+\filldraw[barblk, fill=cPlan!74, draw=cPlan!88!black] (1.32, 3.56) rectangle (1.66, 3.92);
+\node[font=\fontsize{4.3}{4.6}\selectfont\bfseries, text=white] at (1.49, 3.74) {21};
+\filldraw[barblk, fill=cIssue!78, draw=cIssue!88!black] (1.66, 3.56) rectangle (1.96, 3.92);
+\node[font=\fontsize{4.3}{4.6}\selectfont\bfseries, text=black!88] at (1.81, 3.74) {16};
+\filldraw[barblk, fill=cOurs!10, draw=cOurs!65!black] (1.96, 3.56) rectangle (4.92, 3.92);
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (3.44, 3.74) {SSD DMA ($\sim$1{,}005\,$\mu$s; CPU idle)};
+\draw[idleblk] (4.92, 3.56) rectangle (6.22, 3.92);
+\node[font=\fontsize{4.3}{4.6}\selectfont, text=black!58] at (5.57, 3.74) {Idle};
+\filldraw[barblk, fill=cFused!74, draw=cFused!88!black] (6.22, 3.56) rectangle (6.36, 3.92);
+\filldraw[barblk, fill=cOrig!74, draw=cOrig!88!black] (6.36, 3.56) rectangle (7.06, 3.92);
+\node[font=\fontsize{4.35}{4.7}\selectfont\bfseries, text=white] at (6.71, 3.74) {187};
+\draw[->, line width=0.58pt, draw=cOrig!85!black] (7.06, 3.92) -- (7.06, 4.18);
+
+% Divider
+\draw[black!18, line width=0.38pt] (0.14, 3.34) -- (8.68, 3.34);
+
+% ---------------- Bottom Group in (a): TandemKV (Cooperative CPU-GPU) ----------------
+\node[anchor=west, font=\fontsize{5.3}{5.7}\selectfont\bfseries, text=cOurs!92!black]
+    at (0.14, 3.08) {\sys{} (Ours)};
+\node[anchor=east, inner sep=0pt, font=\fontsize{4.85}{5.25}\selectfont\bfseries, text=cOurs!92!black]
+    at (8.68, 3.08) {$T_{\mathrm{step}}^{\mathrm{total}} = 1{,}506.0\,\mu\mathrm{s}$ ($T_{\mathrm{exposed}} = \mathbf{2.9\,\mu\mathrm{s},\; 30.2\times}$)};
+
+% TandemKV Main Stream (y: 2.48 .. 2.82)
+\node[anchor=west, font=\fontsize{4.8}{5.2}\selectfont\bfseries, text=black!80] at (0.14, 2.65) {Main};
+\filldraw[simblk] (1.24, 2.48) rectangle (1.66, 2.82);
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!65] at (1.45, 2.65) {$\ell-2$};
+\filldraw[simblk] (1.66, 2.48) rectangle (6.22, 2.82);
+\node[font=\fontsize{4.7}{5.1}\selectfont, text=black!82] at (3.94, 2.65) {Layer $\ell-1$ Attn \& MoE ($1{,}400\,\mu$s)};
+\draw[a2ablk] (6.22, 2.48) rectangle (6.66, 2.82);
+\filldraw[simblk] (6.68, 2.48) rectangle (7.36, 2.82);
+\node[font=\fontsize{4.5}{4.8}\selectfont\bfseries, text=black!88] at (7.02, 2.65) {Attn $\ell$};
+\node[anchor=west, font=\fontsize{4.45}{4.85}\selectfont\bfseries, text=cOurs!92!black] at (7.42, 2.65) {0 overrun!};
+
+% TandemKV Side + CPU Proxy row (y: 1.98 .. 2.32)
+\node[anchor=west, font=\fontsize{4.7}{5.1}\selectfont\bfseries, text=cOurs!88!black] at (0.14, 2.15) {KV/CPU};
+\filldraw[barblk, fill=cPlan!72, draw=cPlan!88!black] (1.38, 1.98) rectangle (1.66, 2.32);
+\node[font=\fontsize{4.2}{4.5}\selectfont\bfseries, text=white] at (1.52, 2.15) {17};
+\filldraw[barblk, fill=cIssue!78, draw=cIssue!88!black] (1.66, 1.98) rectangle (1.88, 2.32);
+\node[font=\fontsize{4.2}{4.5}\selectfont\bfseries, text=black!88] at (1.77, 2.15) {9};
+\filldraw[proxyblk] (1.88, 1.98) rectangle (5.16, 2.32);
+\node[font=\fontsize{4.4}{4.75}\selectfont, text=black!86] at (3.52, 2.15) {SQE ($5.9\,\mu$s) + Local CQ Poll + Async LRU};
+
+% TandemKV SSD + Bulk Copy row (y: 1.48 .. 1.82)
+\node[anchor=west, font=\fontsize{4.7}{5.1}\selectfont\bfseries, text=cOurs!88!black] at (0.14, 1.65) {SSD+Copy};
+\filldraw[proxyblk, fill=cOurs!26] (1.92, 1.48) rectangle (5.34, 1.82);
+\node[font=\fontsize{4.4}{4.75}\selectfont\bfseries, text=black!86] at (3.63, 1.65) {Pipelined SSD DMA + Bulk Copy $\to$ HBM};
+\filldraw[barblk, fill=cOurs!90!black, draw=cOurs!95!black] (6.22, 1.48) rectangle (6.29, 1.82);
+\node[anchor=west, font=\fontsize{4.35}{4.7}\selectfont\bfseries, text=cOurs!92!black] at (6.72, 1.94) {Join $0.9\,\mu$s inside \texttt{a2a}};
+\node[anchor=west, font=\fontsize{4.25}{4.6}\selectfont, text=black!68] at (6.72, 1.60) {(copies done in compute)};
+
+% Shared Time Axis for (a) (y = 0.86)
+\draw[->, line width=0.52pt, draw=black!75] (1.66, 0.86) -- (8.66, 0.86);
+\fill[white] (3.86, 0.76) rectangle (4.04, 0.96);
+\draw[black!70, line width=0.48pt] (3.85, 0.76) -- (3.93, 0.96);
+\draw[black!70, line width=0.48pt] (3.95, 0.76) -- (4.03, 0.96);
+\foreach \x in {1.66, 6.22, 6.66, 7.06} {
+    \draw[black!75, line width=0.48pt] (\x, 0.80) -- (\x, 0.92);
+}
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (1.66, 0.58) {0};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (6.08, 0.58) {1{,}400};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (6.66, 0.58) {1{,}500};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (7.32, 0.58) {1{,}591};
+\node[anchor=west, font=\fontsize{4.6}{5.0}\selectfont, text=black!75] at (0.14, 0.58) {Layer $\ell-1$ ($\mu$s)};
+
+
+% =========================================================================================
+% (b) RIGHT PANEL: REMOTE RoCEv2 NVMe SSDs (1,845 Misses = 7.21 MiB, T_{l-1}^{layer} = 1,500 us, a2a = 100 us)
+% Panel x: 9.18 .. 18.00
+% =========================================================================================
+\draw[draw=black!42, line width=0.45pt] (9.18, 0.36) rectangle (18.00, 5.26);
+\node[anchor=north, inner sep=0pt, font=\fontsize{6.3}{6.8}\selectfont\bfseries, text=black!90]
+    at (13.59, 0.14) {(b) Remote RoCEv2 SSDs ($7.21\,$MiB, $T_{\ell-1}^{\mathrm{layer}} = 1.5\,$ms, \texttt{a2a} $= 100\,\mu$s)};
+
+\draw[black!22, densely dashed, line width=0.4pt] (10.84, 0.86) -- (10.84, 2.90);
+\draw[black!22, densely dashed, line width=0.4pt] (10.84, 3.38) -- (10.84, 4.78);
+\draw[black!26, densely dashed, line width=0.4pt] (14.84, 0.86) -- (14.84, 2.90);
+\draw[black!26, densely dashed, line width=0.4pt] (14.84, 3.38) -- (14.84, 4.78);
+\draw[black!52, densely dashed, line width=0.45pt] (15.26, 0.86) -- (15.26, 2.90);
+\draw[black!52, densely dashed, line width=0.45pt] (15.26, 3.38) -- (15.26, 4.78);
+
+% ---------------- Top Group in (b): All-GPU Baseline (MFlashKV DOCA) ----------------
+\node[anchor=west, font=\fontsize{5.3}{5.7}\selectfont\bfseries, text=black!86]
+    at (9.32, 5.00) {All-GPU (MFlashKV)};
+\node[anchor=east, inner sep=0pt, font=\fontsize{4.85}{5.25}\selectfont, text=black!84]
+    at (17.86, 5.00) {$T_{\mathrm{step}}^{\mathrm{total}} = 1{,}933.5\,\mu\mathrm{s}$ ($T_{\mathrm{exposed}} = \mathbf{430.6\,\mu\mathrm{s}}$)};
+
+% MFlashKV Main Stream (y: 4.18 .. 4.52)
+\node[anchor=west, font=\fontsize{4.8}{5.2}\selectfont\bfseries, text=black!78] at (9.32, 4.35) {Main};
+\filldraw[simblk] (10.42, 4.18) rectangle (10.84, 4.52);
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!65] at (10.63, 4.35) {$\ell-2$};
+\filldraw[simblk] (10.84, 4.18) rectangle (14.84, 4.52);
+\node[font=\fontsize{4.7}{5.1}\selectfont, text=black!82] at (12.84, 4.35) {Layer $\ell-1$ Attn \& MoE ($1{,}400\,\mu$s)};
+\draw[a2ablk] (14.84, 4.18) rectangle (15.26, 4.52);
+\filldraw[barblk, fill=cFused!15, draw=cFused!82!black, densely dashed] (15.26, 4.18) rectangle (16.46, 4.52);
+\filldraw[simblk] (16.46, 4.18) rectangle (17.18, 4.52);
+\node[font=\fontsize{4.5}{4.8}\selectfont\bfseries, text=black!86] at (16.82, 4.35) {Attn $\ell$};
+
+\draw[cFused!82!black, line width=0.42pt] (15.26, 4.58) -- (15.26, 4.66) -- (16.46, 4.66) -- (16.46, 4.58);
+\node[font=\fontsize{4.5}{4.9}\selectfont\bfseries, text=cFused!88!black] at (15.86, 4.77) {$+430.6\,\mu$s overrun};
+
+% MFlashKV Side + RoCEv2 row (y: 3.56 .. 3.92)
+\node[anchor=west, font=\fontsize{4.7}{5.1}\selectfont, text=black!72] at (9.32, 3.74) {KV/NIC};
+\filldraw[barblk, fill=cPlan!74, draw=cPlan!88!black] (10.50, 3.56) rectangle (10.84, 3.92);
+\node[font=\fontsize{4.3}{4.6}\selectfont\bfseries, text=white] at (10.67, 3.74) {22};
+\filldraw[barblk, fill=cIssue!78, draw=cIssue!88!black] (10.84, 3.56) rectangle (11.14, 3.92);
+\node[font=\fontsize{4.3}{4.6}\selectfont\bfseries, text=black!88] at (10.99, 3.74) {19};
+\filldraw[barblk, fill=cOurs!10, draw=cOurs!65!black] (11.14, 3.56) rectangle (14.12, 3.92);
+\node[font=\fontsize{4.25}{4.6}\selectfont, text=black!82] at (12.63, 3.74) {SSD DMA ($\sim$1{,}210\,$\mu$s; 0\,B RDMA)};
+\draw[idleblk] (14.12, 3.56) rectangle (14.84, 3.92);
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!58] at (14.48, 3.74) {Idle};
+\filldraw[barblk, fill=cFused!74, draw=cFused!88!black] (14.84, 3.56) rectangle (15.18, 3.92);
+\filldraw[barblk, fill=cOrig!74, draw=cOrig!88!black] (15.18, 3.56) rectangle (16.46, 3.92);
+\node[font=\fontsize{4.3}{4.65}\selectfont\bfseries, text=white] at (15.82, 3.74) {529};
+\draw[->, line width=0.58pt, draw=cOrig!85!black] (16.46, 3.92) -- (16.46, 4.18);
+
+% Divider
+\draw[black!18, line width=0.38pt] (9.32, 3.34) -- (17.86, 3.34);
+
+% ---------------- Bottom Group in (b): TandemKV (Cooperative CPU-GPU) ----------------
+\node[anchor=west, font=\fontsize{5.3}{5.7}\selectfont\bfseries, text=cOurs!92!black]
+    at (9.32, 3.08) {\sys{} (Ours)};
+\node[anchor=east, inner sep=0pt, font=\fontsize{4.85}{5.25}\selectfont\bfseries, text=cOurs!92!black]
+    at (17.86, 3.08) {$T_{\mathrm{step}}^{\mathrm{total}} = 1{,}505.8\,\mu\mathrm{s}$ ($T_{\mathrm{exposed}} = \mathbf{2.8\,\mu\mathrm{s},\; 154\times}$)};
+
+% TandemKV Main Stream (y: 2.48 .. 2.82)
+\node[anchor=west, font=\fontsize{4.8}{5.2}\selectfont\bfseries, text=black!80] at (9.32, 2.65) {Main};
+\filldraw[simblk] (10.42, 2.48) rectangle (10.84, 2.82);
+\node[font=\fontsize{4.2}{4.5}\selectfont, text=black!65] at (10.63, 2.65) {$\ell-2$};
+\filldraw[simblk] (10.84, 2.48) rectangle (14.84, 2.82);
+\node[font=\fontsize{4.7}{5.1}\selectfont, text=black!82] at (12.84, 2.65) {Layer $\ell-1$ Attn \& MoE ($1{,}400\,\mu$s)};
+\draw[a2ablk] (14.84, 2.48) rectangle (15.26, 2.82);
+\filldraw[simblk] (15.28, 2.48) rectangle (15.96, 2.82);
+\node[font=\fontsize{4.5}{4.8}\selectfont\bfseries, text=black!88] at (15.62, 2.65) {Attn $\ell$};
+\node[anchor=west, font=\fontsize{4.4}{4.8}\selectfont\bfseries, text=cOurs!92!black] at (16.02, 2.65) {0 overrun!};
+
+% TandemKV Side + CPU Proxy row (y: 1.98 .. 2.32)
+\node[anchor=west, font=\fontsize{4.7}{5.1}\selectfont\bfseries, text=cOurs!88!black] at (9.32, 2.15) {KV/CPU};
+\filldraw[barblk, fill=cPlan!72, draw=cPlan!88!black] (10.56, 1.98) rectangle (10.84, 2.32);
+\node[font=\fontsize{4.2}{4.5}\selectfont\bfseries, text=white] at (10.70, 2.15) {17};
+\filldraw[barblk, fill=cIssue!78, draw=cIssue!88!black] (10.84, 1.98) rectangle (11.06, 2.32);
+\node[font=\fontsize{4.2}{4.5}\selectfont\bfseries, text=black!88] at (10.95, 2.15) {9};
+\filldraw[proxyblk] (11.06, 1.98) rectangle (14.12, 2.32);
+\node[font=\fontsize{4.3}{4.65}\selectfont, text=black!86] at (12.59, 2.15) {WQE + Active CQ Poll + Async LRU};
+
+% TandemKV RNIC + Bulk Copy row (y: 1.48 .. 1.82)
+\node[anchor=west, font=\fontsize{4.7}{5.1}\selectfont\bfseries, text=cOurs!88!black] at (9.32, 1.65) {NIC+Copy};
+\filldraw[proxyblk, fill=cOurs!26] (11.12, 1.48) rectangle (14.24, 1.82);
+\node[font=\fontsize{4.25}{4.6}\selectfont\bfseries, text=black!86] at (12.68, 1.65) {SSD + 256\,KiB RDMA + Copy ($\sim$1{,}171\,$\mu$s)};
+\filldraw[barblk, fill=cOurs!90!black, draw=cOurs!95!black] (14.84, 1.48) rectangle (14.91, 1.82);
+\node[anchor=west, font=\fontsize{4.35}{4.7}\selectfont\bfseries, text=cOurs!92!black] at (15.32, 1.96) {Join $1.0\,\mu$s inside \texttt{a2a}};
+\node[anchor=west, font=\fontsize{4.3}{4.65}\selectfont, text=black!68] at (15.32, 1.60) {(RDMA+copy done in compute)};
+
+% Shared Time Axis for (b) (y = 0.86)
+\draw[->, line width=0.52pt, draw=black!75] (10.84, 0.86) -- (17.86, 0.86);
+\fill[white] (12.76, 0.76) rectangle (12.94, 0.96);
+\draw[black!70, line width=0.48pt] (12.75, 0.76) -- (12.83, 0.96);
+\draw[black!70, line width=0.48pt] (12.85, 0.76) -- (12.93, 0.96);
+\foreach \x in {10.84, 14.84, 15.28, 16.46} {
+    \draw[black!75, line width=0.48pt] (\x, 0.80) -- (\x, 0.92);
+}
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (10.84, 0.58) {0};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (14.70, 0.58) {1{,}400};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (15.38, 0.58) {1{,}506};
+\node[font=\fontsize{4.4}{4.8}\selectfont, text=black!82] at (16.46, 0.58) {1{,}933};
+\node[anchor=west, font=\fontsize{4.6}{5.0}\selectfont, text=black!75] at (9.32, 0.58) {Layer $\ell-1$ ($\mu$s)};
+
+\end{tikzpicture}

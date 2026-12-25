@@ -1,0 +1,13 @@
+workload,engine,plan_p50_us,cpu_maint_us,hit_rate_pct,avg_misses,avg_exposed_fig8_us,p50_exposed_fig8_us
+mooncake_conv,MFlashKV_GPU_PureLRU,22.19,0.00,84.68,2941.9,606.28,309.10
+mooncake_conv,TandemKV_CPU_FlatLRU,7.33,172.25,84.74,2930.5,545.13,197.06
+mooncake_conv,TandemKV_CPU_Radix_Unpinned,7.23,236.51,87.43,2413.1,163.24,44.10
+mooncake_conv,TandemKV_CPU_RadixTree,7.34,239.92,88.70,2170.4,32.14,0.86
+mooncake_toolagent,MFlashKV_GPU_PureLRU,22.32,0.00,85.00,2879.3,495.33,299.97
+mooncake_toolagent,TandemKV_CPU_FlatLRU,7.87,171.17,85.03,2873.7,419.84,224.96
+mooncake_toolagent,TandemKV_CPU_Radix_Unpinned,7.34,243.54,87.20,2458.0,176.58,65.01
+mooncake_toolagent,TandemKV_CPU_RadixTree,7.38,241.20,88.91,2129.9,37.68,0.86
+bailian_qwencoder,MFlashKV_GPU_PureLRU,22.38,0.00,86.01,2686.4,340.53,296.19
+bailian_qwencoder,TandemKV_CPU_FlatLRU,9.22,168.84,86.12,2665.5,242.89,215.47
+bailian_qwencoder,TandemKV_CPU_Radix_Unpinned,7.90,358.63,88.16,2272.6,49.17,0.90
+bailian_qwencoder,TandemKV_CPU_RadixTree,7.30,344.98,89.01,2110.6,17.09,0.90

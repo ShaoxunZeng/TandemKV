@@ -1,0 +1,106 @@
+% Section 5.4 Figure 11: Factorized Mechanism Attribution
+% Native 1:1 width (~16.6 cm = \textwidth) with caption-comparable 8.0-9.5 pt typography.
+\begin{tikzpicture}
+% (a) Side-Stream GPU Control Cost (Stacked: Plan + Issue)
+\begin{axis}[
+    name=facA,
+    scale only axis,
+    width=6.55cm,
+    height=2.85cm,
+    ybar stacked,
+    bar width=15pt,
+    xmin=-0.55, xmax=4.55,
+    ymin=0, ymax=86,
+    ylabel={GPU Control ($\mu$s)},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0,1,2,3,4},
+    xticklabels={All-GPU\\Base, +Async\\Cache, +CPU\\I/O, w/o\\Bulk, \sys{}},
+    xticklabel style={font=\fontsize{7.6}{8.6}\selectfont, align=center},
+    ytick={0, 20, 40, 60},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28},
+    legend style={at={(0.5,1.03)}, anchor=south, legend columns=2, font=\fontsize{8.4}{9.2}\selectfont, draw=gray!42, fill=white, inner xsep=4pt, inner ysep=1.6pt, column sep=8pt},
+    area legend,
+    clip=false
+]
+\addplot[ybar stacked, fill=cPlan!78, draw=cPlan!94!black] coordinates {
+    (0,20.77) (1,12.40) (2,21.63) (3,12.21) (4,12.30)
+};
+\addplot[ybar stacked, fill=cIssue!82, draw=cIssue!94!black] coordinates {
+    (0,14.30) (1,14.24) (2,7.98) (3,8.00) (4,8.13)
+};
+\legend{GPU \texttt{Plan}, GPU \texttt{Issue}}
+
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!86, anchor=south] at (axis cs:0,35.8) {35.1};
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=cPlan!90!black, anchor=south] at (axis cs:1,27.3) {26.6};
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=black!86, anchor=south] at (axis cs:2,30.3) {29.6};
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=cOursBatch!92!black, anchor=south] at (axis cs:3,20.9) {20.2};
+\node[font=\fontsize{7.8}{8.2}\selectfont\bfseries, text=cOurs!92!black, anchor=south] at (axis cs:4,21.1) {20.4};
+
+\node[draw=cPlan!65!black, fill=cPlan!6, rounded corners=1.4pt, inner xsep=3.6pt, inner ysep=2.0pt,
+      font=\fontsize{7.8}{8.8}\selectfont\bfseries, text=cPlan!92!black, align=right, anchor=north east]
+    at (axis cs:4.48,83.5) {Async Cache cuts \texttt{Plan} $1.68\times$\\CPU I/O cuts \texttt{Issue} $1.79\times$ ($-42\%$)};
+\end{axis}
+
+% (b) Critical-Path Finish vs. Exposed Latency T_exposed
+\begin{axis}[
+    name=facB,
+    at={($(facA.east)+(1.78cm,0)$)},
+    anchor=west,
+    scale only axis,
+    width=6.55cm,
+    height=2.85cm,
+    ybar,
+    bar width=8.2pt,
+    xmin=-0.55, xmax=4.55,
+    ymin=0, ymax=335,
+    ylabel={Critical-Path P50 ($\mu$s)},
+    ylabel style={font=\fontsize{9.0}{9.8}\selectfont, yshift=-2pt},
+    xtick={0,1,2,3,4},
+    xticklabels={All-GPU\\Base, +Async\\Cache, +CPU\\I/O, w/o\\Bulk, \sys{}},
+    xticklabel style={font=\fontsize{7.6}{8.6}\selectfont, align=center},
+    ytick={0, 100, 200, 300},
+    ticklabel style={font=\fontsize{8.2}{9.0}\selectfont},
+    ymajorgrids=true,
+    grid style={dashed, gray!28},
+    legend style={at={(0.5,1.03)}, anchor=south, legend columns=2, font=\fontsize{8.4}{9.2}\selectfont, draw=gray!42, fill=white, inner xsep=4pt, inner ysep=1.6pt, column sep=8pt},
+    area legend,
+    clip=false
+]
+\addplot[ybar, fill=cOrig!78, draw=cOrig!92!black] coordinates {
+    (0,158.99) (1,159.92) (2,134.14) (3,134.35) (4,0.93)
+};
+\addplot[ybar, fill=cOurs!90, draw=cOurs!95!black] coordinates {
+    (0,60.03) (1,61.66) (2,36.21) (3,36.11) (4,2.72)
+};
+\legend{\texttt{Finish} Kernel, Exposed $T_{\mathrm{exposed}}$}
+
+\draw[densely dashed, color=black!55, line width=0.8pt] (axis cs:-0.55,100) -- (axis cs:4.55,100);
+\node[font=\fontsize{7.6}{8.2}\selectfont\bfseries, text=black!68, fill=white, fill opacity=0.92, inner sep=1pt, anchor=south east]
+    at (axis cs:4.50,104) {\texttt{a2a} ($100\,\mu$s)};
+
+\node[font=\fontsize{7.3}{7.6}\selectfont, text=cOrig!92!black, inner sep=0.8pt, anchor=south] at (axis cs:-0.20,162) {159.0};
+\node[font=\fontsize{7.3}{7.6}\selectfont\bfseries, text=black!86, inner sep=0.6pt, anchor=south] at (axis cs:0.22,63) {60.0};
+
+\node[font=\fontsize{7.3}{7.6}\selectfont, text=cOrig!92!black, inner sep=0.8pt, anchor=south] at (axis cs:0.80,163) {159.9};
+\node[font=\fontsize{7.3}{7.6}\selectfont\bfseries, text=black!86, inner sep=0.6pt, anchor=south] at (axis cs:1.22,65) {61.7};
+
+\node[font=\fontsize{7.3}{7.6}\selectfont, text=cOrig!92!black, inner sep=0.8pt, anchor=south] at (axis cs:1.80,137) {134.1};
+\node[font=\fontsize{7.3}{7.6}\selectfont\bfseries, text=cOursBatch!92!black, inner sep=0.6pt, anchor=south] at (axis cs:2.22,39) {36.2};
+
+\node[font=\fontsize{7.3}{7.6}\selectfont, text=cOrig!92!black, inner sep=0.8pt, anchor=south] at (axis cs:2.80,137) {134.4};
+\node[font=\fontsize{7.3}{7.6}\selectfont\bfseries, text=cOursBatch!92!black, inner sep=0.6pt, anchor=south] at (axis cs:3.22,39) {36.1};
+
+\node[font=\fontsize{7.3}{7.6}\selectfont\bfseries, text=cOrig!92!black, inner sep=0.6pt, anchor=south] at (axis cs:3.78,5) {0.93};
+\node[font=\fontsize{7.5}{7.8}\selectfont\bfseries, text=cOurs!92!black, inner sep=0.6pt, anchor=south] at (axis cs:4.24,7) {2.72};
+
+\node[draw=cOurs!65!black, fill=cOurs!6, rounded corners=1.4pt, inner xsep=3.6pt, inner ysep=2.0pt,
+      font=\fontsize{7.7}{8.7}\selectfont\bfseries, text=cOurs!92!black, align=right, anchor=north east]
+    at (axis cs:4.48,327) {CPU CQE poll: $-24.9\,\mu$s ($-40\%\;T_{\mathrm{exp}}$)\\Proxy Copy: $22.1\times$ ($+0.45\%\;\Delta T_{\mathrm{cmp}}$)};
+\end{axis}
+
+\coordinate (facSubY) at ($(facA.south)-(0,0.92cm)$);
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (facA.south |- facSubY) {(a) GPU Control Overhead (\texttt{Plan} + \texttt{Issue})};
+\node[anchor=north, font=\fontsize{9.5}{10.4}\selectfont\bfseries] at (facB.south |- facSubY) {(b) Critical-Path \texttt{Finish} \& Exposed $T_{\mathrm{exposed}}$};
+\end{tikzpicture}
